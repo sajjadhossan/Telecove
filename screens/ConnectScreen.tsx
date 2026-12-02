@@ -1,0 +1,387 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { DARK } from '../lib/theme';
+import { DEFAULT_API_BASE, TgError, getMe, getUpdates } from '../lib/telegram';
+import { mtSendCode, mtSignIn, mtPassword } from '../lib/mtproto';
+import { GhostButton, IconBtn, PrimaryButton, SegmentedControl } from '../components/ui';
+
+const c = DARK;
+const DEFAULT_PROXY = 'http://localhost:8082';
+
+interface BotInfo {
+  botUsername: string;
+  botName: string;
+  token: string;
+  apiBase: string;
+}
+
+export default function ConnectScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
+  const [mode, setMode] = useState<'bot' | 'phone'>('bot');
+  // bot mode
+  const [phase, setPhase] = useState<'token' | 'link'>('token');
+  const [token, setToken] = useState('');
+  const [apiBase, setApiBase] = useState(DEFAULT_API_BASE);
+  const [advanced, setAdvanced] = useState(false);
+  const [bot, setBot] = useState<BotInfo | null>(null);
+  const [polling, setPolling] = useState(false);
+  const [manualChat, setManualChat] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  // phone (MTProto) mode
+  const [proxyUrl, setProxyUrl] = useState(DEFAULT_PROXY);
+  const [phone, setPhone] = useState('');
+  const [pPhase, setPPhase] = useState<'phone' | 'code' | 'password'>('phone');
+  const [code, setCode] = useState('');
+  const [hash, setHash] = useState('');
+  const [tempId, setTempId] = useState('');
+  const [password, setPassword] = useState('');
+  // shared
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const alive = useRef(true);
+  const offset = useRef<number | undefined>(undefined);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const switchMode = (m: 'bot' | 'phone') => {
+    setMode(m);
+    setError('');
+  };
+
+  // ── bot flow ──
+  const verify = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const cfg = { token: token.trim(), apiBase: apiBase.trim().replace(/\/$/, '') || DEFAULT_API_BASE };
+      const me = await getMe(cfg);
+      if (!me.username) throw new TgError('বটের ইউজারনেম নেই — BotFather-এ বট সেটআপ সম্পন্ন করুন', 400);
+      setBot({ botUsername: me.username, botName: me.first_name, token: cfg.token, apiBase: cfg.apiBase });
+      setPhase('link');
+      setPolling(true);
+      try {
+        const last = await getUpdates(cfg, -1, 0);
+        const msg = last?.[last.length - 1]?.message;
+        if (msg?.chat?.type === 'private' && msg?.from?.id) {
+          finishBot(msg.from, msg.chat.id, cfg);
+          return;
+        }
+      } catch {
+        // পুরনো আপডেট না থাকলে লাইভ পোলিং চলবে
+      }
+      poll(cfg);
+    } catch (e: any) {
+      setError(e?.message || 'টেলিগ্রাম সার্ভারে পৌঁছানো যায়নি');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishBot = (from: any, chatId: number, cfg: { token: string; apiBase: string }) => {
+    if (!alive.current) return;
+    setPolling(false);
+    navigation.navigate('Syncing', {
+      mode: 'bot',
+      name: [from.first_name, from.last_name].filter(Boolean).join(' ') || 'টেলিগ্রাম ইউজার',
+      username: from.username || '',
+      userId: from.id,
+      chatId,
+      botUsername: bot?.botUsername || '',
+      botToken: cfg.token,
+      apiBase: cfg.apiBase,
+    });
+  };
+
+  const poll = async (cfg: { token: string; apiBase: string }) => {
+    while (alive.current && phaseRef.current === 'link') {
+      try {
+        const updates = await getUpdates(cfg, offset.current, 8);
+        for (const u of updates) {
+          offset.current = u.update_id + 1;
+          const msg = u.message;
+          if (msg?.chat?.type === 'private' && msg?.from?.id && !msg.from.is_bot) {
+            finishBot(msg.from, msg.chat.id, cfg);
+            return;
+          }
+        }
+      } catch {
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+  };
+
+  const useManualChat = async () => {
+    if (!bot || !manualChat.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const cfg = { token: bot.token, apiBase: bot.apiBase };
+      const res = await fetch(`${cfg.apiBase}/bot${cfg.token}/getChat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: Number(manualChat.trim()) }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new TgError(json.description || 'চ্যাট পাওয়া যায়নি', json.error_code || 400);
+      finishBot({ id: json.result.id, first_name: json.result.first_name || 'টেলিগ্রাম ইউজার', last_name: json.result.last_name, username: json.result.username }, json.result.id, cfg);
+    } catch (e: any) {
+      setError(e?.message || 'চ্যাট যাচাই ব্যর্থ');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ── phone / MTProto flow ──
+  const finishMt = (user: { id: number; firstName: string; lastName?: string; username?: string }, sessionId: string) => {
+    if (!alive.current) return;
+    navigation.navigate('Syncing', {
+      mode: 'mtproto',
+      proxyUrl: proxyUrl.trim().replace(/\/$/, ''),
+      sessionId,
+      name: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'টেলিগ্রাম ইউজার',
+      username: user.username || '',
+      userId: user.id,
+      chatId: user.id,
+      botUsername: '',
+      botToken: '',
+      apiBase: proxyUrl.trim().replace(/\/$/, ''),
+    });
+  };
+
+  const sendCode = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await mtSendCode(proxyUrl.trim().replace(/\/$/, ''), phone.trim());
+      setHash(r.phoneCodeHash);
+      setCode('');
+      setPPhase('code');
+    } catch (e: any) {
+      setError(e?.message || 'কোড পাঠানো যায়নি');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signIn = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await mtSignIn(proxyUrl.trim().replace(/\/$/, ''), phone.trim(), code.trim(), hash);
+      if ('passwordNeeded' in r) {
+        setTempId(r.tempId);
+        setPassword('');
+        setPPhase('password');
+      } else {
+        finishMt(r.user, r.sessionId);
+      }
+    } catch (e: any) {
+      setError(e?.message || 'কোড যাচাই ব্যর্থ');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPassword = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await mtPassword(proxyUrl.trim().replace(/\/$/, ''), tempId, password);
+      finishMt(r.user, r.sessionId);
+    } catch (e: any) {
+      setError(e?.message || 'পাসওয়ার্ড যাচাই ব্যর্থ');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const errorBox = !!error && (
+    <View style={{ flexDirection: 'row', gap: 8, marginTop: 14, backgroundColor: c.danger + '18', borderWidth: 1, borderColor: c.danger + '50', borderRadius: 13, padding: 12 }}>
+      <Ionicons name="alert-circle" size={17} color={c.danger} />
+      <Text style={{ color: c.danger, fontSize: 12.5, flex: 1, lineHeight: 18 }}>টেলিগ্রাম: {error}</Text>
+    </View>
+  );
+
+  const inputStyle = { marginTop: 14, height: 52, borderRadius: 14, borderWidth: 1.4, borderColor: c.border, backgroundColor: c.inputBg, color: c.text, fontSize: 15, fontWeight: '600' as const, paddingHorizontal: 16 };
+
+  return (
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: c.bg }}>
+      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: 24, paddingBottom: insets.bottom + 20 }} keyboardShouldPersistTaps="handled">
+        <IconBtn name="arrow-back" color={c.text} onPress={() => navigation.goBack()} style={{ marginLeft: -8 }} />
+        <View style={{ marginTop: 12 }}>
+          <SegmentedControl
+            options={[{ value: 'bot', label: '🤖 বট টোকেন' }, { value: 'phone', label: '📱 ফোন নম্বর' }]}
+            value={mode}
+            onChange={switchMode}
+          />
+        </View>
+
+        {mode === 'bot' ? (
+          phase === 'token' ? (
+            <>
+              <View style={{ alignItems: 'center', marginTop: 18 }}>
+                <View style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: c.accent + '22', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="key" size={32} color={c.accent} />
+                </View>
+                <Text style={{ color: c.text, fontSize: 24, fontWeight: '800', marginTop: 16, textAlign: 'center' }}>টেলিগ্রাম বট টোকেন দিন</Text>
+                <Text style={{ color: c.sub, fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
+                  টেলিগ্রামে @BotFather খুলে /newbot লিখুন —{'\n'}পাওয়া টোকেনটি এখানে বসান। এটাই আপনার{'\n'}আসল টেলিগ্রাম ক্লাউডের চাবি।
+                </Text>
+              </View>
+              <TextInput
+                value={token}
+                onChangeText={setToken}
+                placeholder="123456789:AAE…hDg"
+                placeholderTextColor={c.sub + '90'}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                style={[inputStyle, { minHeight: 54, height: undefined, paddingVertical: 14, fontSize: 14, fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }) }]}
+              />
+              <Pressable onPress={() => setAdvanced((a) => !a)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14 }}>
+                <Ionicons name={(advanced ? 'chevron-up' : 'chevron-down') as any} size={14} color={c.accent} />
+                <Text style={{ color: c.accent, fontSize: 12.5, fontWeight: '700' }}>অ্যাডভান্সড: নিজের Local Bot API Server</Text>
+              </Pressable>
+              {advanced && (
+                <TextInput value={apiBase} onChangeText={setApiBase} placeholder={DEFAULT_API_BASE} placeholderTextColor={c.sub + '90'} autoCapitalize="none" autoCorrect={false} style={[inputStyle, { height: 48, fontSize: 13 }]} />
+              )}
+              {errorBox}
+              <PrimaryButton label={busy ? 'টেলিগ্রামে যাচাই হচ্ছে…' : 'বট যাচাই করুন'} icon="shield-checkmark" disabled={!token.trim() || busy} onPress={verify} style={{ marginTop: 20 }} />
+              <Text style={{ color: c.sub, fontSize: 11.5, textAlign: 'center', marginTop: 12, lineHeight: 17 }}>
+                টোকেন শুধু এই ডিভাইসে সেভ হয় — কোনো থার্ড-পার্টি সার্ভারে যায় না।{'\n'}সব কল সরাসরি api.telegram.org-এ যায়।
+              </Text>
+            </>
+          ) : (
+            <>
+              <View style={{ alignItems: 'center', marginTop: 18 }}>
+                <View style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: c.success + '22', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="checkmark-circle" size={32} color={c.success} />
+                </View>
+                <Text style={{ color: c.text, fontSize: 24, fontWeight: '800', marginTop: 16, textAlign: 'center' }}>টেলিগ্রামে Start চাপুন</Text>
+                <Text style={{ color: c.sub, fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
+                  বট যাচাই সম্পন্ন ✓ এখন টেলিগ্রাম খুলে বটের সাথে{'\n'}চ্যাট শুরু করলেই আপনার আসল অ্যাকাউন্ট যুক্ত হবে
+                </Text>
+              </View>
+              <View style={{ marginTop: 20, backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 16, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: c.accent + '22', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="paper-plane" size={20} color={c.accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>{bot?.botName}</Text>
+                  <Text style={{ color: c.sub, fontSize: 12, marginTop: 2 }}>@{bot?.botUsername}</Text>
+                </View>
+                <Ionicons name="checkmark-circle" size={20} color={c.success} />
+              </View>
+              <PrimaryButton label="টেলিগ্রামে খুলুন ও Start চাপুন" icon="open-outline" onPress={() => Linking.openURL(`https://t.me/${bot?.botUsername}?start=telecove`)} style={{ marginTop: 16 }} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16, backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 14, padding: 13 }}>
+                {polling ? <ActivityIndicator color={c.accent} size="small" /> : <Ionicons name="checkmark-circle" size={18} color={c.success} />}
+                <Text style={{ color: c.sub, fontSize: 12.5, flex: 1, lineHeight: 18 }}>
+                  {polling ? 'আপনার Start বার্তার অপেক্ষায়… টেলিগ্রামে বট খুলে Start চাপলেই এগিয়ে যাবে' : 'অ্যাকাউন্ট শনাক্ত হয়েছে ✓'}
+                </Text>
+              </View>
+              {errorBox}
+              <Pressable onPress={() => setManualOpen((m) => !m)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 16 }}>
+                <Ionicons name={(manualOpen ? 'chevron-up' : 'chevron-down') as any} size={14} color={c.accent} />
+                <Text style={{ color: c.accent, fontSize: 12.5, fontWeight: '700' }}>Start বার্তা ধরা পড়ছে না? chat_id দিন</Text>
+              </Pressable>
+              {manualOpen && (
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                  <TextInput
+                    value={manualChat}
+                    onChangeText={(t) => setManualChat(t.replace(/[^0-9-]/g, ''))}
+                    placeholder="আপনার chat_id (সংখ্যা)"
+                    placeholderTextColor={c.sub + '90'}
+                    keyboardType="number-pad"
+                    style={[inputStyle, { flex: 1, marginTop: 0, height: 48, fontSize: 14 }]}
+                  />
+                  <GhostButton label="যাচাই" small onPress={useManualChat} disabled={!manualChat.trim() || busy} />
+                </View>
+              )}
+            </>
+          )
+        ) : (
+          <>
+            <View style={{ alignItems: 'center', marginTop: 18 }}>
+              <View style={{ width: 72, height: 72, borderRadius: 22, backgroundColor: '#9C6ADE22', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="phone-portrait" size={32} color="#9C6ADE" />
+              </View>
+              <Text style={{ color: c.text, fontSize: 24, fontWeight: '800', marginTop: 16, textAlign: 'center' }}>
+                {pPhase === 'phone' ? 'ফোন নম্বর দিয়ে লগইন' : pPhase === 'code' ? 'টেলিগ্রাম কোড দিন' : 'দুই ধাপের পাসওয়ার্ড'}
+              </Text>
+              <Text style={{ color: c.sub, fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
+                {pPhase === 'phone'
+                  ? 'আসল MTProto লগইন — কোড যাবে আপনার টেলিগ্রাম অ্যাপে/SMS-এ। Node+GramJS প্রক্সি চালু থাকতে হবে।'
+                  : pPhase === 'code'
+                    ? `+${phone.replace(/^\+/, '')} নম্বরে টেলিগ্রাম থেকে কোড পাঠানো হয়েছে`
+                    : 'অ্যাকাউন্টে 2FA চালু আছে — ক্লাউড পাসওয়ার্ডটি দিন'}
+              </Text>
+            </View>
+
+            {pPhase === 'phone' && (
+              <>
+                <TextInput value={proxyUrl} onChangeText={setProxyUrl} placeholder={DEFAULT_PROXY} placeholderTextColor={c.sub + '90'} autoCapitalize="none" autoCorrect={false} style={[inputStyle, { fontSize: 13 }]} />
+                <Text style={{ color: c.sub, fontSize: 11, marginTop: 6, lineHeight: 16 }}>প্রক্সি ঠিকানা • চালান: API_ID=… API_HASH=… node server/proxy.mjs</Text>
+                <TextInput
+                  value={phone}
+                  onChangeText={(t) => setPhone(t.replace(/[^\d+]/g, ''))}
+                  placeholder="+8801XXXXXXXXX"
+                  placeholderTextColor={c.sub + '90'}
+                  keyboardType="phone-pad"
+                  returnKeyType="done"
+                  style={inputStyle}
+                />
+              </>
+            )}
+            {pPhase === 'code' && (
+              <TextInput
+                value={code}
+                onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+                placeholder="৬-সংখ্যার কোড"
+                placeholderTextColor={c.sub + '90'}
+                keyboardType="number-pad"
+                returnKeyType="done"
+                autoFocus
+                style={[inputStyle, { letterSpacing: 6, fontSize: 20, textAlign: 'center' }]}
+              />
+            )}
+            {pPhase === 'password' && (
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="ক্লাউড পাসওয়ার্ড (2FA)"
+                placeholderTextColor={c.sub + '90'}
+                secureTextEntry
+                returnKeyType="done"
+                autoFocus
+                style={inputStyle}
+              />
+            )}
+            {errorBox}
+            <PrimaryButton
+              label={busy ? 'টেলিগ্রামে যাচাই হচ্ছে…' : pPhase === 'phone' ? 'কোড পাঠান' : pPhase === 'code' ? 'কোড যাচাই করুন' : 'লগইন সম্পন্ন করুন'}
+              icon={pPhase === 'password' ? 'lock-closed' : 'paper-plane'}
+              disabled={busy || (pPhase === 'phone' ? phone.trim().length < 8 : pPhase === 'code' ? code.length < 5 : !password)}
+              onPress={pPhase === 'phone' ? sendCode : pPhase === 'code' ? signIn : submitPassword}
+              style={{ marginTop: 20 }}
+            />
+            {pPhase !== 'phone' && (
+              <GhostButton label="আবার কোড পাঠান" small onPress={() => { setPPhase('phone'); setError(''); }} style={{ marginTop: 10 }} />
+            )}
+            <Text style={{ color: c.sub, fontSize: 11.5, textAlign: 'center', marginTop: 12, lineHeight: 17 }}>
+              MTProto পথে ফাইল জমা হয় আপনার Saved Messages-এ{'\n'}(২ GB/ফাইল, আনলিমিটেড স্টোরেজ) — প্রক্সি শুধু আপনার নিজের মেশিনে চলে
+            </Text>
+          </>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
