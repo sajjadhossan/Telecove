@@ -31,6 +31,28 @@ npx expo start --web    # ব্রাউজারে
 
 লগইন: টেলিগ্রামে [@BotFather](https://t.me/BotFather) → `/newbot` → টোকেন অ্যাপে বসান → যাচাই → টেলিগ্রামে বট খুলে **Start** চাপুন → অ্যাপ নিজে থেকেই আপনার আসল অ্যাকাউন্ট শনাক্ত করে নেবে।
 
+## 🔁 নতুন ক্লাউড/অ্যাকাউন্টে পুনরায় পুশ
+
+কোডবেস অ্যাকাউন্ট-নিরপেক্ষ (অন্য অ্যাকাউন্টের owner/projectId/updates URL নেই)। নতুন remote-এ পুশের কমান্ড ও EAS রি-লিংক: [`docs/GITHUB_GUIDE.md`](docs/GITHUB_GUIDE.md)।
+
+## 📦 APK ও GitHub Release (অটোমেটেড)
+
+রিপোতে `.github/workflows/android-apk.yml` আছে — **main-এ push করলেই GitHub Actions Android APK বানাবে** (Actions → artifact `telecove-apk`)। **`v*` ট্যাগ push করলে APK-সহ GitHub Release তৈরি হবে**:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+APK-টি debug-signed (সাইডলোড/ইনস্টলযোগ্য)। Play Store-এর signed release চাইলে EAS ব্যবহার করুন:
+
+```bash
+npm i -g eas-cli && eas login
+eas build -p android --profile production   # eas.json-এ preview প্রোফাইল APK দেয়
+```
+
+CI-তে EAS চালাতে চাইলে repo secret-এ `EXPO_TOKEN` রেখে `eas build --non-interactive` স্টেপ যোগ করুন।
+
 ## 🐙 GitHub-এ আপলোড
 
 ```bash

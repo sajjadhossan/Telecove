@@ -10,6 +10,8 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.telecove.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -23,6 +25,14 @@
       "output": "single",
       "favicon": "./assets/favicon.png"
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "extra": {
       "eas": {
         "projectId": "552f0665-e30d-4f11-9ea9-97bc22a22809"
@@ -31,14 +41,6 @@
     "updates": {
       "url": "https://u.expo.dev/552f0665-e30d-4f11-9ea9-97bc22a22809"
     },
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
-    "owner": "arcadalabs",
-    "platforms": [
-      "ios",
-      "android",
-      "web"
-    ]
+    "owner": "arcadalabs"
   }
 }
