@@ -5,8 +5,11 @@ import { useApp, useStats, useTheme } from '../state/AppContext';
 import { formatBytes, formatDate } from '../lib/format';
 import { TELEGRAM_LIMITS } from '../lib/telegram';
 import { exportIndex, pickIndex } from '../lib/indexBackup';
-import { destSupported, pickDest, getDestName } from '../lib/restoreDest';
-import { AppHeader, Avatar, Card, Chip, ConfirmModal, GhostButton, IconBtn, Screen, SectionTitle, SegmentedControl, SettingRow } from '../components/ui';
+import { destSupported, pickDest, getDestName, getDestPermission, renewDest } from '../lib/restoreDest';
+import { hasPin, setPin, verifyPin, clearPin, generateRecoveryCode, setRecoveryCode } from '../lib/appLock';
+import { biometricSupported } from '../lib/biometric';
+import { getApiCreds, clearApiCreds } from '../lib/apiCreds';
+import { AppHeader, Avatar, Card, Chip, CodeBlock, ConfirmModal, GhostButton, IconBtn, Screen, SectionTitle, SegmentedControl, SettingRow } from '../components/ui';
 
 export default function SettingsScreen({ navigation }: any) {
   const c = useTheme();
@@ -22,10 +25,88 @@ export default function SettingsScreen({ navigation }: any) {
   const [confirmReconnect, setConfirmReconnect] = useState(false);
   const [ignoreDraft, setIgnoreDraft] = useState('');
   const [destName, setDestName] = useState<string | null>(null);
+  const [destPerm, setDestPerm] = useState<'granted' | 'prompt' | 'denied' | 'none'>('none');
+  const [pinOn, setPinOn] = useState(false);
+  const [pinMode, setPinMode] = useState<'set' | 'change' | 'disable' | 'regen' | null>(null);
+  const [recoveryShow, setRecoveryShow] = useState<string | null>(null);
+  const [pinCur, setPinCur] = useState('');
+  const [pinA, setPinA] = useState('');
+  const [pinB, setPinB] = useState('');
+  const [pinErr, setPinErr] = useState('');
+  const [bioSupported, setBioSupported] = useState(false);
+  const [apiCreds, setApiCredsState] = useState<{ apiId: number } | null>(null);
+
+  useEffect(() => {
+    void getApiCreds().then((c) => setApiCredsState(c ? { apiId: c.apiId } : null));
+  }, []);
+
+  useEffect(() => {
+    if (pinOn) void biometricSupported().then(setBioSupported);
+  }, [pinOn]);
+
+  useEffect(() => {
+    void hasPin().then(setPinOn);
+  }, []);
+
+  const openPin = (m: 'set' | 'change' | 'disable' | 'regen') => {
+    setPinCur('');
+    setPinA('');
+    setPinB('');
+    setPinErr('');
+    setPinMode(m);
+  };
+
+  const submitPin = async () => {
+    setPinErr('');
+    if (pinMode === 'disable') {
+      if (!(await verifyPin(pinCur))) {
+        setPinErr('ভুল বর্তমান PIN');
+        return;
+      }
+      await clearPin();
+      setPinOn(false);
+      setPinMode(null);
+      dispatch({ type: 'PIN_CHANGED', on: false });
+      dispatch({ type: 'UNLOCK' });
+      dispatch({ type: 'TOAST', text: 'অ্যাপ লক বন্ধ হয়েছে', kind: 'success' });
+      return;
+    }
+    if ((pinMode === 'change' || pinMode === 'regen') && !(await verifyPin(pinCur))) {
+      setPinErr('ভুল বর্তমান PIN');
+      return;
+    }
+    if (pinMode === 'regen') {
+      const rec = generateRecoveryCode();
+      await setRecoveryCode(rec);
+      setPinMode(null);
+      setRecoveryShow(rec);
+      return;
+    }
+    if (!/^\d{4,6}$/.test(pinA)) {
+      setPinErr('PIN ৪-৬ সংখ্যার হতে হবে');
+      return;
+    }
+    if (pinA !== pinB) {
+      setPinErr('PIN দুটি মিলছে না');
+      return;
+    }
+    await setPin(pinA);
+    const rec = generateRecoveryCode();
+    await setRecoveryCode(rec);
+    setPinOn(true);
+    setPinMode(null);
+    setRecoveryShow(rec);
+    dispatch({ type: 'PIN_CHANGED', on: true });
+    dispatch({ type: 'TOAST', text: 'PIN সেট হয়েছে — লঞ্চ ও রিজিউমে চাইবে', kind: 'success' });
+  };
 
   useEffect(() => {
     void getDestName().then(setDestName);
   }, []);
+
+  useEffect(() => {
+    if (state.settings.restoreDest === 'folder') void getDestPermission().then(setDestPerm);
+  }, [state.settings.restoreDest]);
 
   const toggleNotifications = async (v: boolean) => {
     if (v && Platform.OS === 'web' && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
@@ -73,8 +154,8 @@ export default function SettingsScreen({ navigation }: any) {
             <Text style={{ color: c.sub, fontSize: 12.5, marginTop: 2 }}>{session.username ? `@${session.username} • ` : ''}চ্যাট আইডি {session.chatId}</Text>
             <View style={{ flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
               <Chip label="টেলিগ্রাম সংযুক্ত" color={c.success} icon="checkmark-circle" />
-              {session.mode !== 'mtproto' && <Chip label={`বট: @${session.botUsername}`} color={c.accent} icon="paper-plane" />}
-              {session.mode === 'mtproto' && <Chip label="MTProto লগইন" color="#9C6ADE" icon="phone-portrait" />}
+              {session.mode === 'bot' && <Chip label={`বট: @${session.botUsername}`} color={c.accent} icon="paper-plane" />}
+              {(session.mode === 'mtproto' || session.mode === 'direct') && <Chip label="MTProto লগইন" color="#9C6ADE" icon="phone-portrait" />}
             </View>
           </View>
         </Card>
@@ -96,6 +177,26 @@ export default function SettingsScreen({ navigation }: any) {
         <SectionTitle title="টেলিগ্রাম সংযোগ" style={{ marginTop: 20 }} />
         <Card pad={false} style={{ paddingHorizontal: 16 }}>
           <SettingRow icon="server" iconBg={c.accent} label="API সার্ভার" sub={state.settings.apiBase} onPress={() => { setApiDraft(state.settings.apiBase); setApiOpen(true); }} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
+          <SettingRow
+            icon="key"
+            iconBg={c.success}
+            label="API আইডি/হ্যাশ (একবার ক্যাপচার)"
+            sub={apiCreds ? `আইডি ${apiCreds.apiId} • সেভ আছে — সেটআপ লাগবে না` : 'সেভ নেই — ফোন-লগইনের সময় একবার দিলেই হবে'}
+            onPress={async () => {
+              await clearApiCreds();
+              setApiCredsState(null);
+              dispatch({ type: 'TOAST', text: 'ক্রেডেনশিয়াল মুছে ফেলা হয়েছে — পরের ফোন-লগইনে আবার চাইবে', kind: 'info' });
+            }}
+            right={<Ionicons name="chevron-forward" size={17} color={c.sub} />}
+          />
+          <SettingRow
+            icon="paper-plane"
+            iconBg={c.accent}
+            label="স্টোরেজ বট (একবার সেটআপ)"
+            sub={state.botConfig ? `@${state.botConfig.botUsername} • চ্যাট ${state.botConfig.chatId}` : 'সেটআপ নেই — Saved Messages ব্যবহার হবে'}
+            onPress={() => navigation.navigate('BotSetupManage', {})}
+            right={<Ionicons name="chevron-forward" size={17} color={c.sub} />}
+          />
           <SettingRow icon="cloud" iconBg={c.success} label="ক্লাউড স্টোরেজ" sub={`${TELEGRAM_LIMITS.storage} • ব্যবহৃত ${formatBytes(stats.cloudSize)} (${stats.cloudCount} ফাইল)`} right={<Chip label={`${TELEGRAM_LIMITS.botUploadMax}/আপলোড`} color={c.accent} />} />
           <SettingRow icon="swap-horizontal" iconBg={c.warning} label="নতুন বট সংযুক্ত করুন" sub="বর্তমান সেশন বদলে অন্য টোকেন দিয়ে লগইন" last onPress={() => setConfirmReconnect(true)} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
         </Card>
@@ -103,6 +204,44 @@ export default function SettingsScreen({ navigation }: any) {
         {/* নিরাপত্তা */}
         <SectionTitle title="নিরাপত্তা" style={{ marginTop: 20 }} />
         <Card pad={false} style={{ paddingHorizontal: 16 }}>
+          <SettingRow
+            icon="lock-closed"
+            iconBg={c.warning}
+            label="অ্যাপ লক (PIN)"
+            sub={pinOn ? 'চালু — লঞ্চ ও রিজিউমে PIN চাইবে' : 'লঞ্চ ও রিজিউমে PIN চাইবে'}
+            onPress={() => openPin(pinOn ? 'disable' : 'set')}
+            right={<Switch value={pinOn} onValueChange={(v) => openPin(v ? 'set' : 'disable')} trackColor={{ false: c.border, true: c.accent }} thumbColor="#fff" />}
+          />
+          {pinOn && <SettingRow icon="key" iconBg={c.accent} label="PIN বদলান" onPress={() => openPin('change')} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />}
+          {pinOn && (
+            <SettingRow
+              icon="help-buoy"
+              iconBg={c.warning}
+              label="রিকভারি কোড রিজেনারেট"
+              sub="বর্তমান PIN দিয়ে নতুন কোড তৈরি (একবার দেখানো হবে)"
+              onPress={() => openPin('regen')}
+              right={<Ionicons name="chevron-forward" size={17} color={c.sub} />}
+            />
+          )}
+          {pinOn && bioSupported && (
+            <SettingRow
+              icon="finger-print"
+              iconBg={c.success}
+              label="বায়োমেট্রিক আনলক"
+              sub="ফিঙ্গারপ্রিন্ট/ফেস আইডি দিয়ে আনলক (নেটিভ)"
+              right={<Switch value={state.settings.biometric} onValueChange={(v) => dispatch({ type: 'UPDATE_SETTINGS', patch: { biometric: v } })} trackColor={{ false: c.border, true: c.accent }} thumbColor="#fff" />}
+            />
+          )}
+          {pinOn && (
+            <View style={{ paddingVertical: 12 }}>
+              <Text style={{ color: c.sub, fontSize: 11.5, marginBottom: 8 }}>নিষ্ক্রিয়তা অটো-লক</Text>
+              <SegmentedControl
+                options={[{ value: '0', label: 'বন্ধ' }, { value: '1', label: '১ মি' }, { value: '5', label: '৫ মি' }, { value: '15', label: '১৫ মি' }]}
+                value={String(state.settings.lockTimeout) as any}
+                onChange={(v) => dispatch({ type: 'UPDATE_SETTINGS', patch: { lockTimeout: Number(v) } })}
+              />
+            </View>
+          )}
           <SettingRow icon="lock-closed" iconBg={c.success} label="টোকেন সংরক্ষণ" sub="বট টোকেন শুধু এই ডিভাইসের লোকাল স্টোরেজে থাকে" />
           <SettingRow icon="shield-checkmark" iconBg={c.accent} label="এন্ড-টু-এন্ড TLS" sub="সব কল সরাসরি HTTPS-এ টেলিগ্রাম সার্ভারে যায়" last />
         </Card>
@@ -111,7 +250,7 @@ export default function SettingsScreen({ navigation }: any) {
         <SectionTitle title="ড্রাইভ ইনডেক্স" style={{ marginTop: 20 }} />
         <Card pad={false} style={{ paddingHorizontal: 16 }}>
           <SettingRow icon="add-circle" iconBg={c.accent} label="ফাইল যোগ করুন" sub="ডিভাইস থেকে আসল ফাইল বাছাই করে ব্যাকআপ" onPress={() => void pickAndQueue()} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
-          {session.mode === 'mtproto' && (
+          {(session.mode === 'mtproto' || session.mode === 'direct') && (
             <SettingRow icon="sync" iconBg={c.success} label="ইনডেক্স রিফ্রেশ (Saved Messages)" sub="টেলিগ্রামে আগে থেকে থাকা ফাইল ড্রাইভে আনুন" onPress={() => void refreshIndex()} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
           )}
           <SettingRow icon="download-outline" iconBg={c.success} label="ইনডেক্স এক্সপোর্ট (JSON)" sub="পুরো ফাইল-তালিকা ব্যাকআপ ফাইলে সেভ করুন" onPress={() => void doExport()} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
@@ -189,6 +328,25 @@ export default function SettingsScreen({ navigation }: any) {
                 />
               ) : (
                 <Text style={{ color: c.sub, fontSize: 11, lineHeight: 16 }}>কাস্টম ফোল্ডার শুধু Chrome/Edge-এ সমর্থিত; অন্য ব্রাউজারে ডিফল্ট ডাউনলোড ব্যবহার হবে</Text>
+              )}
+              {destName && destPerm !== 'granted' && (
+                <View style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="lock-closed" size={14} color={c.warning} />
+                  <Text style={{ color: c.sub, fontSize: 11, flex: 1, lineHeight: 15 }}>রিলোডের পর ব্রাউজার অনুমতি চায় — নবায়ন করুন</Text>
+                  <GhostButton
+                    small
+                    label="নবায়ন"
+                    onPress={async () => {
+                      const r = await renewDest();
+                      if (r.ok) {
+                        setDestPerm('granted');
+                        dispatch({ type: 'TOAST', text: 'গন্তব্য অনুমতি নবায়ন হয়েছে', kind: 'success' });
+                      } else {
+                        dispatch({ type: 'TOAST', text: r.missing ? 'গন্তব্য ফোল্ডার নেই — আবার বাছাই করুন' : 'অনুমতি দেওয়া হয়নি', kind: 'info' });
+                      }
+                    }}
+                  />
+                </View>
               )}
             </View>
           )}
@@ -274,6 +432,50 @@ export default function SettingsScreen({ navigation }: any) {
               >
                 <View style={{ height: 40, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
                   <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '700' }}>সেভ করুন</Text>
+                </View>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={recoveryShow !== null} transparent animationType="fade" onRequestClose={() => setRecoveryShow(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 28 }}>
+          <View style={{ width: '100%', maxWidth: 380, backgroundColor: c.card, borderRadius: 20, padding: 22, borderWidth: 1, borderColor: c.border }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="help-buoy" size={20} color={c.warning} />
+              <Text style={{ color: c.text, fontSize: 17, fontWeight: '800', flex: 1 }}>রিকভারি কোড — একবারই দেখানো হচ্ছে</Text>
+            </View>
+            <Text style={{ color: c.sub, fontSize: 12, marginTop: 8, lineHeight: 18 }}>PIN ভুলে গেলে এই কোড দিয়ে রিসেট করবেন। এখনই কপি করে নিরাপদে সংরক্ষণ করুন — পরে আর দেখানো হবে না।</Text>
+            <View style={{ marginTop: 12 }}>
+              <CodeBlock code={recoveryShow || ''} />
+            </View>
+            <GhostButton label="সংরক্ষণ করেছি" icon="checkmark" small onPress={() => setRecoveryShow(null)} style={{ marginTop: 14 }} />
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={pinMode !== null} transparent animationType="fade" onRequestClose={() => setPinMode(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 28 }}>
+          <View style={{ width: '100%', maxWidth: 380, backgroundColor: c.card, borderRadius: 20, padding: 22, borderWidth: 1, borderColor: c.border }}>
+            <Text style={{ color: c.text, fontSize: 17, fontWeight: '800' }}>
+              {pinMode === 'set' ? 'PIN সেট করুন' : pinMode === 'change' ? 'PIN বদলান' : pinMode === 'regen' ? 'রিকভারি কোড রিজেনারেট' : 'অ্যাপ লক বন্ধ করুন'}
+            </Text>
+            {pinMode !== 'set' && (
+              <TextInput value={pinCur} onChangeText={(t) => setPinCur(t.replace(/\D/g, '').slice(0, 6))} placeholder="বর্তমান PIN" placeholderTextColor={c.sub + '90'} keyboardType="number-pad" secureTextEntry style={{ marginTop: 14, height: 48, borderRadius: 13, borderWidth: 1.4, borderColor: c.border, backgroundColor: c.inputBg, color: c.text, fontSize: 16, letterSpacing: 4, textAlign: 'center' }} />
+            )}
+            {pinMode !== 'disable' && pinMode !== 'regen' && (
+              <>
+                <TextInput value={pinA} onChangeText={(t) => setPinA(t.replace(/\D/g, '').slice(0, 6))} placeholder="নতুন PIN (৪-৬ সংখ্যা)" placeholderTextColor={c.sub + '90'} keyboardType="number-pad" secureTextEntry style={{ marginTop: 10, height: 48, borderRadius: 13, borderWidth: 1.4, borderColor: c.border, backgroundColor: c.inputBg, color: c.text, fontSize: 16, letterSpacing: 4, textAlign: 'center' }} />
+                <TextInput value={pinB} onChangeText={(t) => setPinB(t.replace(/\D/g, '').slice(0, 6))} placeholder="নতুন PIN আবার" placeholderTextColor={c.sub + '90'} keyboardType="number-pad" secureTextEntry style={{ marginTop: 10, height: 48, borderRadius: 13, borderWidth: 1.4, borderColor: c.border, backgroundColor: c.inputBg, color: c.text, fontSize: 16, letterSpacing: 4, textAlign: 'center' }} />
+              </>
+            )}
+            {!!pinErr && <Text style={{ color: c.danger, fontSize: 12.5, marginTop: 10 }}>{pinErr}</Text>}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+              <GhostButton label="বাতিল" small onPress={() => setPinMode(null)} style={{ flex: 1 }} />
+              <Pressable onPress={() => void submitPin()} style={{ flex: 1 }}>
+                <View style={{ height: 40, borderRadius: 14, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ color: '#fff', fontSize: 13.5, fontWeight: '700' }}>{pinMode === 'disable' ? 'বন্ধ করুন' : pinMode === 'regen' ? 'তৈরি করুন' : 'সেভ করুন'}</Text>
                 </View>
               </Pressable>
             </View>

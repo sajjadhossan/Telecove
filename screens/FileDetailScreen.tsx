@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -12,7 +11,7 @@ import { CATEGORIES, formatBytes, formatDateTime } from '../lib/format';
 import { messageLink } from '../lib/telegram';
 import { getHandle, mediaUriFor } from '../lib/fileSource';
 import { mediaSupport } from '../lib/mediaSupport';
-import { Card, Chip, ConfirmModal, GhostButton, IconBtn, PrimaryButton, ProgressBar } from '../components/ui';
+import { Card, Chip, ConfirmModal, GhostButton, IconBtn, MediaThumb, PrimaryButton, ProgressBar } from '../components/ui';
 
 function mmss(s: number): string {
   const t = Math.max(0, Math.floor(s || 0));
@@ -119,7 +118,7 @@ export default function FileDetailScreen({ navigation, route }: any) {
           <Unsupported reason="ইমেজ লোড/ডিকোড ব্যর্থ — ফরম্যাটটি এই প্ল্যাটফর্মে সমর্থিত নাও হতে পারে।" />
         ) : isPhoto ? (
           <Pressable onPress={() => setFullOpen(true)} style={{ borderRadius: 22, overflow: 'hidden' }}>
-            <Image source={{ uri: mediaSrc! }} style={{ height: 260, backgroundColor: c.card2 }} contentFit="cover" transition={200} onError={() => setImgError(true)} />
+            <MediaThumb uri={mediaSrc!} style={{ height: 260, width: '100%', backgroundColor: c.card2 }} onError={() => setImgError(true)} />
             <View style={{ position: 'absolute', bottom: 12, left: 14, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, flexDirection: 'row', gap: 5, alignItems: 'center' }}>
               <Ionicons name="expand" size={12} color="#fff" />
               <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>ট্যাপ করে বড় দেখুন</Text>
@@ -232,7 +231,7 @@ export default function FileDetailScreen({ navigation, route }: any) {
             {imgError ? (
               <Text style={{ color: '#fff', fontSize: 14, textAlign: 'center', padding: 24 }}>ইমেজ লোড/ডিকোড ব্যর্থ — ফরম্যাটটি এই প্ল্যাটফর্মে সমর্থিত নাও হতে পারে।</Text>
             ) : (
-              <Image source={{ uri: mediaSrc! }} style={{ width: '100%', height: '82%' }} contentFit={fit} onError={() => setImgError(true)} />
+              <MediaThumb uri={mediaSrc!} style={{ width: '100%', height: '82%' }} fit={fit} onError={() => setImgError(true)} />
             )}
           </Pressable>
           <IconBtn name="resize" color="#fff" label="ফিট বদলান" onPress={() => setFit((f) => (f === 'contain' ? 'cover' : 'contain'))} style={{ position: 'absolute', top: insets.top + 10, left: 14 }} />

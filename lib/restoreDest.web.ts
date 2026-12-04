@@ -75,8 +75,31 @@ function browserDownload(name: string, blob: Blob): void {
 }
 
 export interface SaveResult {
-  status: 'written' | 'renamed' | 'skipped' | 'conflict';
+  status: 'written' | 'renamed' | 'skipped' | 'conflict' | 'needs-permission';
   name: string;
+}
+
+export async function getDestPermission(): Promise<'granted' | 'prompt' | 'denied' | 'none'> {
+  const dest = await getDest();
+  if (!dest) return 'none';
+  try {
+    return (await dest.queryPermission({ mode: 'readwrite' })) as 'granted' | 'prompt' | 'denied';
+  } catch {
+    return 'prompt';
+  }
+}
+
+// ইউজার-জেসচার (বাটন) থেকে গন্তব্য ফোল্ডারের অনুমতি নবায়ন
+export async function renewDest(): Promise<{ ok: boolean; name?: string; missing?: boolean }> {
+  const dest = await getDest();
+  if (!dest) return { ok: false, missing: true };
+  try {
+    const perm = await dest.requestPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') return { ok: false };
+    return { ok: true, name: dest.name as string };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function saveRestoredBlob(name: string, blob: Blob, policy: string): Promise<SaveResult> {
@@ -85,6 +108,13 @@ export async function saveRestoredBlob(name: string, blob: Blob, policy: string)
     // ডিফল্ট: ব্রাউজার ডাউনলোড (ডুপ্লিকেট নাম ব্রাউজার নিজেই সামলায়)
     browserDownload(name, blob);
     return { status: 'written', name };
+  }
+  // রিলোডের পর অনুমতি না থাকলে চুপচাপ ব্যর্থ না হয়ে নবায়নের অপেক্ষা করি
+  try {
+    const perm = await dest.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') return { status: 'needs-permission', name };
+  } catch {
+    return { status: 'needs-permission', name };
   }
   let exists = true;
   try {

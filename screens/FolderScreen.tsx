@@ -103,6 +103,7 @@ export default function FolderScreen({ navigation, route }: any) {
             size={item.size}
             at={item.uploadedAt}
             previewUri={item.category === 'photos' ? previewUriFor(item.sourceId) : undefined}
+            thumbSourceId={item.sourceId}
             duplicate={dupSet.has(item.id)}
             selecting={selecting}
             selected={sel.includes(item.id)}

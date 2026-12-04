@@ -29,9 +29,12 @@ export default function SyncingScreen({ route }: any) {
         dispatch({
           type: 'LOGIN',
           session: {
-            mode: p.mode === 'mtproto' ? 'mtproto' : 'bot',
+            mode: p.mode === 'direct' || p.mode === 'mtproto' ? p.mode : 'bot',
             proxyUrl: p.proxyUrl,
             sessionId: p.sessionId,
+            apiId: p.apiId,
+            apiHash: p.apiHash,
+            sessionString: p.sessionString,
             name: p.name || 'টেলিগ্রাম ইউজার',
             username: p.username || '',
             userId: p.userId || 0,

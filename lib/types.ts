@@ -61,6 +61,7 @@ export interface QueueItem {
   skipped?: boolean; // একই নামের ফাইল থাকায় রিস্টোর বাদ
   conflict?: boolean; // একই নামের ফাইল — ইউজারের সিদ্ধান্তের অপেক্ষায়
   conflictChoice?: 'overwrite' | 'rename' | 'skip';
+  needsPermission?: boolean; // গন্তব্য ফোল্ডারের অনুমতি নবায়নের অপেক্ষায়
 }
 
 export interface ActivityEntry {
@@ -86,12 +87,24 @@ export interface Settings {
   ignore: string[]; // ব্যাকআপ বাদ-দেওয়ার প্যাটার্ন (.ext / ফোল্ডার / পাথ-অংশ)
   restoreDest: 'default' | 'folder';
   restoreConflict: 'ask' | 'overwrite' | 'rename' | 'skip';
+  lockTimeout: number; // নিষ্ক্রিয়তা অটো-লক (মিনিট; 0 = বন্ধ)
+  biometric: boolean; // নেটিভে বায়োমেট্রিক আনলক
+}
+
+export interface BotConfig {
+  token: string;
+  chatId: number;
+  botUsername: string;
+  apiBase: string;
 }
 
 export interface Session {
-  mode?: 'bot' | 'mtproto';
+  mode?: 'bot' | 'mtproto' | 'direct';
   proxyUrl?: string;
   sessionId?: string;
+  apiId?: number;
+  apiHash?: string;
+  sessionString?: string;
   name: string;
   username: string;
   userId: number;
@@ -151,6 +164,9 @@ export interface AppState {
   lastDailyRun: number | null;
   scan: ScanReport;
   ignored: { count: number; bytes: number };
+  locked: boolean;
+  pinSet: boolean;
+  botConfig: BotConfig | null;
 }
 
 export type Action =
@@ -187,6 +203,12 @@ export type Action =
   | { type: 'ITEM_SKIPPED'; id: string }
   | { type: 'ITEM_CONFLICT'; id: string }
   | { type: 'RESOLVE_CONFLICT'; id: string; choice: 'overwrite' | 'rename' | 'skip' }
+  | { type: 'ITEM_NEEDS_PERM'; id: string }
+  | { type: 'RENEW_DEST_DONE'; ok: boolean; missing?: boolean }
+  | { type: 'LOCK' }
+  | { type: 'UNLOCK' }
+  | { type: 'PIN_CHANGED'; on: boolean }
+  | { type: 'BOT_CONFIG'; config: BotConfig | null }
   | { type: 'EDIT_PROFILE'; name: string }
   | { type: 'RESET_INDEX' }
   | { type: 'IMPORT_INDEX'; payload: { cloud: CloudFile[]; sources: SourceFile[]; deletedIds: string[] } }

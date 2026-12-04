@@ -28,7 +28,7 @@ async function jcall<T = any>(proxy: string, route: string, body?: unknown): Pro
   return j as T;
 }
 
-export function mtHealth(proxy: string): Promise<{ ok: boolean; configured: boolean }> {
+export function mtHealth(proxy: string): Promise<{ ok: boolean; mtproto?: boolean; configured: boolean }> {
   return jcall(proxy, '/health');
 }
 

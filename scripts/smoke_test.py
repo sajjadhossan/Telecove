@@ -27,6 +27,7 @@ with sync_playwright() as p:
     ok("Welcome: real-engine badge (no demo)")
 
     page.get_by_text("টেলিগ্রাম সংযুক্ত করুন", exact=True).click()
+    page.get_by_text("🤖 বট টোকেন", exact=True).click()
     page.wait_for_selector("text=টেলিগ্রাম বট টোকেন দিন", timeout=10000)
     ok("Connect screen (real BotFather token flow)")
 

@@ -1,11 +1,12 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { Category } from '../lib/types';
 import { CATEGORIES, formatBytes, timeAgo } from '../lib/format';
 import { useTheme } from '../state/AppContext';
+import { MediaThumb } from './ui';
+import { useVideoThumb } from '../lib/videoThumb';
 
 interface Props {
   name: string;
@@ -19,10 +20,13 @@ interface Props {
   onLongPress?: () => void;
   right?: React.ReactNode;
   previewUri?: string;
+  thumbSourceId?: string;
   duplicate?: boolean;
 }
 
-export function FileRow({ name, category, size, at, subtitle, selected, selecting, onPress, onLongPress, right, previewUri, duplicate }: Props) {
+export function FileRow({ name, category, size, at, subtitle, selected, selecting, onPress, onLongPress, right, previewUri, thumbSourceId, duplicate }: Props) {
+  const vthumb = useVideoThumb(thumbSourceId, category);
+  const preview = previewUri ?? vthumb;
   const c = useTheme();
   const meta = CATEGORIES[category];
   return (
@@ -40,8 +44,8 @@ export function FileRow({ name, category, size, at, subtitle, selected, selectin
         backgroundColor: selected ? c.accent + '1C' : pressed ? c.glass : 'transparent',
       })}
     >
-      {previewUri ? (
-        <Image source={{ uri: previewUri }} style={{ width: 46, height: 46, borderRadius: 13 }} contentFit="cover" transition={150} />
+      {preview ? (
+        <MediaThumb uri={preview} style={{ width: 46, height: 46, borderRadius: 13 }} />
       ) : (
         <LinearGradient colors={meta.grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 46, height: 46, borderRadius: 13, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name={meta.icon as any} size={21} color="#fff" />

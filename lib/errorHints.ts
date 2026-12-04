@@ -10,7 +10,7 @@ export interface ErrorHint {
   action: HintAction;
 }
 
-export function errorHint(error: string | undefined, mode?: 'bot' | 'mtproto'): ErrorHint | null {
+export function errorHint(error: string | undefined, mode?: 'bot' | 'mtproto' | 'direct'): ErrorHint | null {
   const e = error || '';
   if (/সীমা|413|৫০ MB|50 MB|২০ MB|20 MB/.test(e)) {
     return mode === 'mtproto'

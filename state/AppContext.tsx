@@ -1,12 +1,17 @@
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { AppState as RNAppState, Platform, useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Action, ActivityEntry, AppState, Category, CloudFile, EnvInfo, QueueItem, Session, Settings, SourceFile } from '../lib/types';
 import { uid, SCHEDULES, dailyDue, nextDailyRun, formatBytes } from '../lib/format';
 import { getHandle, pickFiles, readEnv, watchEnv, scanWatch, startWatch, stopWatch, hasWatch, loadWatch, categoryFromName, watchPendingName, renewWatch } from '../lib/fileSource';
 import { mediaScanSupported, scanMediaLibrary } from '../lib/mediaScan';
 import { mtList } from '../lib/mtproto';
+import { directUpload, directDownload, directDelete, directList } from '../lib/mtprotoDirect';
 import { isIgnored } from '../lib/ignore';
+import { renewDest } from '../lib/restoreDest';
+import { hasPin } from '../lib/appLock';
+import { getBotConfig } from '../lib/botConfig';
+import { loadSessionSecrets, saveSessionSecrets, withoutSessionSecrets } from '../lib/sessionSecrets';
 import { DEFAULT_API_BASE, MAX_CONCURRENT_UPLOADS, TgError, deleteMessage, downloadFile, isLocalServer, uploadFile } from '../lib/telegram';
 import { DARK, LIGHT, AVATAR_COLORS, type Palette } from '../lib/theme';
 
@@ -28,6 +33,8 @@ function defaultSettings(): Settings {
     ignore: ['.tmp', '.part', '.crdownload', 'node_modules', '.git'],
     restoreDest: 'default',
     restoreConflict: 'ask',
+    lockTimeout: 0,
+    biometric: false,
   };
 }
 
@@ -50,6 +57,9 @@ function initialState(): AppState {
     lastDailyRun: null,
     scan: { inaccessible: [], permissions: [], at: null },
     ignored: { count: 0, bytes: 0 },
+    locked: false,
+    pinSet: false,
+    botConfig: null,
   };
 }
 
@@ -86,7 +96,7 @@ function reducer(state: AppState, action: Action): AppState {
         ...base,
         ...s,
         settings: { ...base.settings, ...(s.settings || {}), categories: { ...base.settings.categories, ...(s.settings?.categories || {}) } },
-        queue: (s.queue || []).map((q) => (q.status === 'uploading' || q.status === 'waiting' ? { ...q, status: 'queued' as const, progress: 0 } : q)),
+        queue: (s.queue || []).map((q) => (q.status === 'uploading' || (q.status === 'waiting' && !q.conflict && !q.needsPermission) ? { ...q, status: 'queued' as const, progress: 0 } : q)),
         deletePending: [],
         hydrated: true,
         toast: null,
@@ -114,7 +124,7 @@ function reducer(state: AppState, action: Action): AppState {
       let toast = state.toast ? { ...state.toast, ttl: state.toast.ttl - action.dt } : null;
       if (toast && toast.ttl <= 0) toast = null;
       let queue = state.queue.filter((q) => !(q.status === 'done' && q.finishedAt && now - q.finishedAt > 18000));
-      queue = queue.map((q) => (q.status === 'waiting' && !q.conflict && !constraint(q, state) ? { ...q, status: 'queued' as const, waitReason: undefined } : q));
+      queue = queue.map((q) => (q.status === 'waiting' && !q.conflict && !q.needsPermission && !constraint(q, state) ? { ...q, status: 'queued' as const, waitReason: undefined } : q));
       // অটো-রিট্রই: ব্যাকঅফ সময় পার হলে নিজে থেকেই আবার কিউতে
       queue = queue.map((q) => (q.status === 'error' && q.retryAt && now >= q.retryAt ? { ...q, status: 'queued' as const, retries: (q.retries || 0) + 1, retryAt: undefined, error: undefined, progress: 0 } : q));
       let scanIn = state.scanIn;
@@ -225,6 +235,19 @@ function reducer(state: AppState, action: Action): AppState {
 
     case 'RESOLVE_CONFLICT':
       return { ...state, queue: state.queue.map((q) => (q.id === action.id ? { ...q, status: 'queued' as const, conflict: false, conflictChoice: action.choice, waitReason: undefined, progress: 0 } : q)) };
+
+    case 'ITEM_NEEDS_PERM':
+      return { ...state, queue: state.queue.map((q) => (q.id === action.id ? { ...q, status: 'waiting' as const, needsPermission: true, waitReason: 'গন্তব্য ফোল্ডারের অনুমতি নবায়ন করুন' } : q)) };
+
+    case 'RENEW_DEST_DONE': {
+      if (action.ok) {
+        return { ...state, queue: state.queue.map((q) => (q.needsPermission ? { ...q, status: 'queued' as const, needsPermission: false, waitReason: undefined, progress: 0 } : q)), toast: { id: uid(), text: 'গন্তব্য অনুমতি নবায়ন হয়েছে — রিস্টোর আবার চলছে', kind: 'success', ttl: 3 } };
+      }
+      if (action.missing) {
+        return { ...state, queue: state.queue.map((q) => (q.needsPermission ? { ...q, status: 'error' as const, needsPermission: false, error: 'গন্তব্য ফোল্ডার হ্যান্ডেল নেই — সেটিংসে আবার ফোল্ডার বাছাই করুন' } : q)), toast: { id: uid(), text: 'গন্তব্য ফোল্ডার নেই — সেটিংসে আবার বাছাই করুন', kind: 'info', ttl: 4 } };
+      }
+      return { ...state, toast: { id: uid(), text: 'অনুমতি দেওয়া হয়নি — বাটন চেপে আবার চেষ্টা করুন', kind: 'error', ttl: 4 } };
+    }
 
     case 'RETRY_FAILED':
       return {
@@ -437,6 +460,18 @@ function reducer(state: AppState, action: Action): AppState {
       };
     }
 
+    case 'LOCK':
+      return { ...state, locked: true };
+
+    case 'UNLOCK':
+      return { ...state, locked: false };
+
+    case 'PIN_CHANGED':
+      return { ...state, pinSet: action.on, locked: action.on ? state.locked : false };
+
+    case 'BOT_CONFIG':
+      return { ...state, botConfig: action.config };
+
     case 'ENV': {
       const prev = state.env;
       const next = action.env;
@@ -477,6 +512,7 @@ interface Ctx {
   startWatchAndScan: () => Promise<void>;
   stopWatchAndClear: () => Promise<void>;
   renewWatchAndScan: () => Promise<void>;
+  renewDestAndRetry: () => Promise<void>;
   refreshIndex: () => Promise<void>;
 }
 
@@ -500,6 +536,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         saved = {};
       }
+      // সিক্রেট (টোকেন/api_hash/session string) SecureStore থেকে ফিরিয়ে আনি
+      if (saved.session) {
+        saved.session = { ...saved.session, ...(await loadSessionSecrets(saved.session)) };
+      }
       dispatch({ type: 'HYDRATE', saved });
       const name = await loadWatch();
       if (name) {
@@ -514,16 +554,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else {
         dispatch({ type: 'WATCH_PENDING', name: watchPendingName() || (saved.watchPending ?? null) });
       }
+      const pin = await hasPin();
+      if (pin) {
+        dispatch({ type: 'PIN_CHANGED', on: true });
+        dispatch({ type: 'LOCK' });
+      }
+      dispatch({ type: 'BOT_CONFIG', config: await getBotConfig() });
     })();
   }, []);
+
+  // নিষ্ক্রিয়তা টাইমআউট: নির্ধারিত মিনিট কোনো ইনপুট না এলে অটো-লক
+  const lastActivity = useRef(Date.now());
+  useEffect(() => {
+    if (!state.hydrated) return;
+    const bump = () => {
+      lastActivity.current = Date.now();
+    };
+    if (Platform.OS === 'web') {
+      window.addEventListener('pointerdown', bump);
+      window.addEventListener('keydown', bump);
+      window.addEventListener('touchstart', bump);
+    }
+    const iv = setInterval(() => {
+      const s = stateRef.current;
+      if (s.locked) {
+        lastActivity.current = Date.now();
+        return;
+      }
+      if (s.pinSet && s.settings.lockTimeout > 0 && Date.now() - lastActivity.current > s.settings.lockTimeout * 60000) {
+        dispatch({ type: 'LOCK' });
+      }
+    }, 5000);
+    return () => {
+      if (Platform.OS === 'web') {
+        window.removeEventListener('pointerdown', bump);
+        window.removeEventListener('keydown', bump);
+        window.removeEventListener('touchstart', bump);
+      }
+      clearInterval(iv);
+    };
+  }, [state.hydrated]);
+
+  // লঞ্চ ও রিজিউমে লক গেট: ব্যাকগ্রাউন্ড থেকে ফিরলে PIN চাইবে
+  useEffect(() => {
+    if (!state.hydrated) return;
+    let hidden = false;
+    const relock = () => {
+      hidden = false;
+      void hasPin().then((p) => {
+        if (p) dispatch({ type: 'LOCK' });
+      });
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hidden = true;
+      else if (hidden) relock();
+    };
+    if (Platform.OS === 'web') document.addEventListener('visibilitychange', onVis);
+    const sub = RNAppState.addEventListener('change', (s) => {
+      if (s === 'background' || s === 'inactive') hidden = true;
+      else if (s === 'active' && hidden) relock();
+    });
+    return () => {
+      if (Platform.OS === 'web') document.removeEventListener('visibilitychange', onVis);
+      sub.remove();
+    };
+  }, [state.hydrated]);
 
   // সংরক্ষণ (ডিবাউন্সড)
   useEffect(() => {
     if (!state.hydrated) return;
     const t = setTimeout(() => {
       const { session, settings, sources, cloud, queue, activity, deletedIds, watchName, watchPending, lastDailyRun, scan, ignored } = state;
-      const safeQueue = queue.map((q) => (q.status === 'uploading' || q.status === 'waiting' ? { ...q, status: 'queued' as const, progress: 0 } : q));
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ session, settings, sources, cloud, queue: safeQueue, activity: activity.slice(0, 200), deletedIds, watchName, watchPending, lastDailyRun, scan, ignored })).catch(() => {});
+      const safeQueue = queue.map((q) => (q.status === 'uploading' || (q.status === 'waiting' && !q.conflict && !q.needsPermission) ? { ...q, status: 'queued' as const, progress: 0 } : q));
+      if (session) void saveSessionSecrets(session).catch(() => {});
+      const safeSession = session ? withoutSessionSecrets(session) : null;
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ session: safeSession, settings, sources, cloud, queue: safeQueue, activity: activity.slice(0, 200), deletedIds, watchName, watchPending, lastDailyRun, scan, ignored })).catch(() => {});
     }, 350);
     return () => clearTimeout(t);
   }, [state]);
@@ -584,7 +689,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const session = state.session;
     if (!session) return;
-    const cfg = { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };
+    const bc = state.botConfig;
+    const cfg = bc
+      ? { token: bc.token, apiBase: bc.apiBase }
+      : { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };
     let slots = MAX_CONCURRENT_UPLOADS - state.queue.filter((q) => q.status === 'uploading').length;
 
     const runTask = async (q: QueueItem) => {
@@ -610,6 +718,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (q.direction === 'backup') {
           const h = getHandle(q.sourceId);
           if (!h) throw new TgError('ফাইলটি এখন অ্যাক্সেসযোগ্য নেই — আবার বাছাই করুন বা ফোল্ডার ওয়াচ চালু করুন', 410);
+          if (session.mode === 'direct') {
+            if (!h.blob) throw new TgError('ফাইল blob নেই — আবার বাছাই করুন', 410);
+            if (q.size > 2000 * MB) throw new TgError('MTProto সীমা: ২০০০ MB-র বেশি ফাইল সম্ভব নয়', 413);
+            const r = await directUpload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, h.blob, q.name, onProgress, abortCheck);
+            if (typeof r.size === 'number' && r.size > 0 && r.size !== q.size) throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
+            dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.msgId, fileId: String(r.msgId) });
+            return;
+          }
           if (!cfg.proxy && !isLocalServer(cfg) && q.size > 50 * MB) throw new TgError('টেলিগ্রাম সীমা: ৫০ MB-র বেশি আপলোড সম্ভব নয়। সেটিংসে Local Bot API Server যুক্ত করলে ২০০০ MB চলবে', 413);
           if (cfg.proxy && q.size > 2000 * MB) throw new TgError('MTProto সীমা: ২০০০ MB-র বেশি ফাইল সম্ভব নয়', 413);
           const r = await uploadFile(cfg, session.chatId, { blob: h.blob, uri: h.uri, name: q.name, mime: h.mime }, onProgress, abortCheck);
@@ -621,9 +737,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } else {
           if (!q.fileId) throw new TgError('ফাইল আইডি নেই — ইনডেক্স পুরনো', 404);
           if (!cfg.proxy && !isLocalServer(cfg) && q.size > 20 * MB) throw new TgError('টেলিগ্রাম সীমা: ২০ MB-র বেশি ডাউনলোড সম্ভব নয়। সেটিংসে Local Bot API Server যুক্ত করুন', 413);
-          const res = await downloadFile(cfg, q.fileId, q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict);
+          const res = session.mode === 'direct'
+            ? await directDownload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, Number(q.fileId), q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict)
+            : await downloadFile(cfg, q.fileId, q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict);
           if (res.status === 'skipped') dispatch({ type: 'ITEM_SKIPPED', id: q.id });
           else if (res.status === 'conflict') dispatch({ type: 'ITEM_CONFLICT', id: q.id });
+          else if (res.status === 'needs-permission') dispatch({ type: 'ITEM_NEEDS_PERM', id: q.id });
           else dispatch({ type: 'ITEM_DONE', id: q.id });
         }
       } catch (e: any) {
@@ -648,13 +767,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       slots -= 1;
       void runTask(q);
     }
-  }, [state.queue, state.session, state.env, state.settings]);
+  }, [state.queue, state.session, state.env, state.settings, state.botConfig]);
 
   // আসল ডিলিট অর্কেস্ট্রেশন
   useEffect(() => {
     const session = state.session;
     if (!session || state.deletePending.length === 0) return;
-    const cfg = { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };
+    const bc = state.botConfig;
+    const cfg = bc
+      ? { token: bc.token, apiBase: bc.apiBase }
+      : { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };
     const ids = state.deletePending;
     (async () => {
       const ok: string[] = [];
@@ -663,7 +785,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const f = stateRef.current.cloud.find((c) => c.id === id);
         if (!f) continue;
         try {
-          await deleteMessage(cfg, session.chatId, f.msgId);
+          if (session.mode === 'direct') await directDelete({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, [f.msgId]);
+          else await deleteMessage(cfg, session.chatId, f.msgId);
           ok.push(id);
         } catch (e: any) {
           firstError = e?.message || 'টেলিগ্রাম ডিলিট প্রত্যাখ্যান করেছে';
@@ -672,7 +795,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       dispatch({ type: 'DELETE_DONE', ids: ok, error: ok.length === 0 ? firstError : undefined });
     })();
-  }, [state.deletePending, state.session, state.settings.apiBase]);
+  }, [state.deletePending, state.session, state.settings.apiBase, state.botConfig]);
 
   // ব্যাচ-সারাংশ নোটিফিকেশন: প্রতি ফাইলে স্প্যাম নয়, ব্যাচ শেষে একটি সারাংশ
   const batch = useRef<{ active: boolean; ids: Set<string>; seenDone: Set<string>; ok: number; bytes: number }>({ active: false, ids: new Set(), seenDone: new Set(), ok: 0, bytes: 0 });
@@ -724,12 +847,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Saved Messages থেকে আসল ইনডেক্স রিফ্রেশ (MTProto মোড)
   async function refreshIndex(): Promise<void> {
     const s = stateRef.current.session;
-    if (!s || s.mode !== 'mtproto' || !s.proxyUrl) {
+    if (!s || (s.mode !== 'mtproto' && s.mode !== 'direct') || (s.mode === 'mtproto' && !s.proxyUrl)) {
       dispatch({ type: 'TOAST', text: 'ইনডেক্স রিফ্রেশ শুধু MTProto (ফোন) লগইনে চলে', kind: 'info' });
       return;
     }
     try {
-      const files = await mtList({ proxy: s.proxyUrl, sessionId: s.sessionId }, 200);
+      const files = s.mode === 'direct'
+        ? await directList({ apiId: s.apiId!, apiHash: s.apiHash! }, s.sessionString!, 200)
+        : await mtList({ proxy: s.proxyUrl!, sessionId: s.sessionId }, 200);
       const mapped: CloudFile[] = files.map((f) => ({
         id: uid(),
         sourceId: `tg:${f.msgId}`,
@@ -749,9 +874,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshedFor = useRef<string | null>(null);
   useEffect(() => {
     const s = state.session;
-    if (!state.hydrated || !s || s.mode !== 'mtproto' || !s.sessionId) return;
-    if (refreshedFor.current === s.sessionId) return;
-    refreshedFor.current = s.sessionId;
+    if (!state.hydrated || !s || (s.mode !== 'mtproto' && s.mode !== 'direct')) return;
+    const token = s.mode === 'mtproto' ? s.sessionId : s.sessionString;
+    if (!token) return;
+    if (refreshedFor.current === token) return;
+    refreshedFor.current = token;
     void refreshIndex();
   }, [state.hydrated, state.session]);
 
@@ -801,6 +928,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const renewDestAndRetry = async () => {
+    const r = await renewDest();
+    dispatch({ type: 'RENEW_DEST_DONE', ok: r.ok, missing: r.missing });
+  };
+
   const stopWatchAndClear = async () => {
     await stopWatch();
     dispatch({ type: 'WATCH_SET', name: null });
@@ -808,7 +940,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'TOAST', text: 'ফোল্ডার ওয়াচ বন্ধ হয়েছে', kind: 'info' });
   };
 
-  const value = useMemo(() => ({ state, dispatch, pickAndQueue, startWatchAndScan, stopWatchAndClear, renewWatchAndScan, refreshIndex }), [state]);
+  const value = useMemo(() => ({ state, dispatch, pickAndQueue, startWatchAndScan, stopWatchAndClear, renewWatchAndScan, renewDestAndRetry, refreshIndex }), [state]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 

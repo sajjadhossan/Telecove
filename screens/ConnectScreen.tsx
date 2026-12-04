@@ -4,11 +4,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { DARK } from '../lib/theme';
 import { DEFAULT_API_BASE, TgError, getMe, getUpdates } from '../lib/telegram';
-import { mtSendCode, mtSignIn, mtPassword } from '../lib/mtproto';
-import { GhostButton, IconBtn, PrimaryButton, SegmentedControl } from '../components/ui';
+import { directSendCode, directSignIn, directPassword } from '../lib/mtprotoDirect';
+import { mtHealth, mtPassword, mtSendCode, mtSignIn } from '../lib/mtproto';
+import { getApiCreds, setApiCreds } from '../lib/apiCreds';
+import { CodeBlock, GhostButton, IconBtn, PrimaryButton, SegmentedControl } from '../components/ui';
 
 const c = DARK;
-const DEFAULT_PROXY = 'http://localhost:8082';
+
+// ঐচ্ছিক: `EXPO_PUBLIC_MT_PROXY_URL` সেট থাকলে ফোন-লগইন Node+GramJS প্রক্সি
+// দিয়ে চলবে (নেটিভেও কাজ করে)। না থাকলে ওয়েবে সরাসরি GramJS MTProto।
+const MT_PROXY = (process.env.EXPO_PUBLIC_MT_PROXY_URL || '').trim().replace(/\/$/, '');
 
 interface BotInfo {
   botUsername: string;
@@ -19,7 +24,7 @@ interface BotInfo {
 
 export default function ConnectScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const [mode, setMode] = useState<'bot' | 'phone'>('bot');
+  const [mode, setMode] = useState<'bot' | 'phone'>('phone');
   // bot mode
   const [phase, setPhase] = useState<'token' | 'link'>('token');
   const [token, setToken] = useState('');
@@ -30,7 +35,10 @@ export default function ConnectScreen({ navigation }: any) {
   const [manualChat, setManualChat] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
   // phone (MTProto) mode
-  const [proxyUrl, setProxyUrl] = useState(DEFAULT_PROXY);
+  const [apiIdStr, setApiIdStr] = useState('');
+  const [apiHashStr, setApiHashStr] = useState('');
+  const [credsSaved, setCredsSaved] = useState(false);
+  const [showCreds, setShowCreds] = useState(true);
   const [phone, setPhone] = useState('');
   const [pPhase, setPPhase] = useState<'phone' | 'code' | 'password'>('phone');
   const [code, setCode] = useState('');
@@ -40,6 +48,16 @@ export default function ConnectScreen({ navigation }: any) {
   // shared
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+    void getApiCreds().then((cr) => {
+      if (cr) {
+        setApiIdStr(String(cr.apiId));
+        setApiHashStr(cr.apiHash);
+        setCredsSaved(true);
+        setShowCreds(false);
+      }
+    });
+  }, []);
   const alive = useRef(true);
   const offset = useRef<number | undefined>(undefined);
   const phaseRef = useRef(phase);
@@ -141,28 +159,51 @@ export default function ConnectScreen({ navigation }: any) {
   };
 
   // ── phone / MTProto flow ──
-  const finishMt = (user: { id: number; firstName: string; lastName?: string; username?: string }, sessionId: string) => {
+  const finishMt = (
+    user: { id: number; firstName: string; lastName?: string; username?: string },
+    auth: { mode: 'direct' | 'mtproto'; sessionString?: string; sessionId?: string },
+  ) => {
     if (!alive.current) return;
-    navigation.navigate('Syncing', {
-      mode: 'mtproto',
-      proxyUrl: proxyUrl.trim().replace(/\/$/, ''),
-      sessionId,
+    navigation.navigate('BotSetup', { payload: {
+      mode: auth.mode,
+      apiId: Number(apiIdStr) || undefined,
+      apiHash: apiHashStr.trim() || undefined,
+      sessionString: auth.sessionString,
+      sessionId: auth.sessionId,
+      proxyUrl: auth.mode === 'mtproto' ? MT_PROXY : undefined,
       name: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'টেলিগ্রাম ইউজার',
       username: user.username || '',
       userId: user.id,
       chatId: user.id,
       botUsername: '',
       botToken: '',
-      apiBase: proxyUrl.trim().replace(/\/$/, ''),
-    });
+      apiBase: '',
+    } });
   };
+
+  const creds = () => ({ apiId: Number(apiIdStr), apiHash: apiHashStr.trim() });
 
   const sendCode = async () => {
     setBusy(true);
     setError('');
     try {
-      const r = await mtSendCode(proxyUrl.trim().replace(/\/$/, ''), phone.trim());
-      setHash(r.phoneCodeHash);
+      // প্রক্সি মোডে api_id/api_hash প্রক্সি সার্ভারে থাকে; অ্যাপে বাধ্যতামূলক নয়
+      if (!MT_PROXY) {
+        const cr = creds();
+        if (!cr.apiId || !cr.apiHash) throw new TgError('API আইডি ও হ্যাশ দিন (my.telegram.org)', 400);
+        await setApiCreds(cr);
+        setCredsSaved(true);
+        setShowCreds(false);
+      }
+      if (MT_PROXY) {
+        const h = await mtHealth(MT_PROXY);
+        if (!h.mtproto || !h.configured) throw new TgError('প্রক্সিতে API_ID/API_HASH কনফিগার করা নেই', 500);
+        const r = await mtSendCode(MT_PROXY, phone.trim());
+        setHash(r.phoneCodeHash);
+      } else {
+        const r = await directSendCode(creds(), phone.trim());
+        setHash(r.phoneCodeHash);
+      }
       setCode('');
       setPPhase('code');
     } catch (e: any) {
@@ -176,13 +217,24 @@ export default function ConnectScreen({ navigation }: any) {
     setBusy(true);
     setError('');
     try {
-      const r = await mtSignIn(proxyUrl.trim().replace(/\/$/, ''), phone.trim(), code.trim(), hash);
-      if ('passwordNeeded' in r) {
-        setTempId(r.tempId);
-        setPassword('');
-        setPPhase('password');
+      if (MT_PROXY) {
+        const r = await mtSignIn(MT_PROXY, phone.trim(), code.trim(), hash);
+        if ('passwordNeeded' in r) {
+          setTempId(r.tempId);
+          setPassword('');
+          setPPhase('password');
+        } else {
+          finishMt(r.user, { mode: 'mtproto', sessionId: r.sessionId });
+        }
       } else {
-        finishMt(r.user, r.sessionId);
+        const r = await directSignIn(creds(), phone.trim(), code.trim(), hash);
+        if ('passwordNeeded' in r) {
+          setTempId(r.tempId);
+          setPassword('');
+          setPPhase('password');
+        } else {
+          finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
+        }
       }
     } catch (e: any) {
       setError(e?.message || 'কোড যাচাই ব্যর্থ');
@@ -195,8 +247,13 @@ export default function ConnectScreen({ navigation }: any) {
     setBusy(true);
     setError('');
     try {
-      const r = await mtPassword(proxyUrl.trim().replace(/\/$/, ''), tempId, password);
-      finishMt(r.user, r.sessionId);
+      if (MT_PROXY) {
+        const r = await mtPassword(MT_PROXY, tempId, password);
+        finishMt(r.user, { mode: 'mtproto', sessionId: r.sessionId });
+      } else {
+        const r = await directPassword(creds(), tempId, password);
+        finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
+      }
     } catch (e: any) {
       setError(e?.message || 'পাসওয়ার্ড যাচাই ব্যর্থ');
     } finally {
@@ -219,7 +276,7 @@ export default function ConnectScreen({ navigation }: any) {
         <IconBtn name="arrow-back" color={c.text} onPress={() => navigation.goBack()} style={{ marginLeft: -8 }} />
         <View style={{ marginTop: 12 }}>
           <SegmentedControl
-            options={[{ value: 'bot', label: '🤖 বট টোকেন' }, { value: 'phone', label: '📱 ফোন নম্বর' }]}
+            options={[{ value: 'phone', label: '📱 ফোন নম্বর' }, { value: 'bot', label: '🤖 বট টোকেন' }]}
             value={mode}
             onChange={switchMode}
           />
@@ -328,8 +385,22 @@ export default function ConnectScreen({ navigation }: any) {
 
             {pPhase === 'phone' && (
               <>
-                <TextInput value={proxyUrl} onChangeText={setProxyUrl} placeholder={DEFAULT_PROXY} placeholderTextColor={c.sub + '90'} autoCapitalize="none" autoCorrect={false} style={[inputStyle, { fontSize: 13 }]} />
-                <Text style={{ color: c.sub, fontSize: 11, marginTop: 6, lineHeight: 16 }}>প্রক্সি ঠিকানা • চালান: API_ID=… API_HASH=… node server/proxy.mjs</Text>
+                {credsSaved && !showCreds ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, backgroundColor: c.success + '14', borderWidth: 1, borderColor: c.success + '40', borderRadius: 13, padding: 10 }}>
+                    <Ionicons name="checkmark-circle" size={16} color={c.success} />
+                    <Text style={{ color: c.text, fontSize: 12, fontWeight: '600', flex: 1 }}>API আইডি/হ্যাশ সেভ আছে — আর সেটআপ লাগবে না</Text>
+                    <Pressable onPress={() => setShowCreds(true)}>
+                      <Text style={{ color: c.accent, fontSize: 11.5, fontWeight: '700' }}>বদলান</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={{ marginTop: 14, backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 14, padding: 12 }}>
+                    <Text style={{ color: c.text, fontSize: 12.5, fontWeight: '700' }}>API আইডি ও হ্যাশ (একবার দিলেই সেভ থাকবে)</Text>
+                    <Text style={{ color: c.sub, fontSize: 11, marginTop: 4, lineHeight: 16 }}>my.telegram.org → API development tools থেকে নিন। একবার দিলে অ্যাপ ক্যাপচার করে রাখবে — প্রক্সি বা অন্য সেটআপ লাগবে না।</Text>
+                    <TextInput value={apiIdStr} onChangeText={(t) => setApiIdStr(t.replace(/\D/g, ''))} placeholder="API আইডি (সংখ্যা)" placeholderTextColor={c.sub + '90'} keyboardType="number-pad" style={[inputStyle, { marginTop: 10, height: 46, fontSize: 14 }]} />
+                    <TextInput value={apiHashStr} onChangeText={setApiHashStr} placeholder="API হ্যাশ" placeholderTextColor={c.sub + '90'} autoCapitalize="none" autoCorrect={false} style={[inputStyle, { marginTop: 8, height: 46, fontSize: 13 }]} />
+                  </View>
+                )}
                 <TextInput
                   value={phone}
                   onChangeText={(t) => setPhone(t.replace(/[^\d+]/g, ''))}

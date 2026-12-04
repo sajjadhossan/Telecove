@@ -13,7 +13,15 @@ import { StringSession } from 'telegram/sessions/index.js';
 const API_ID = Number(process.env.API_ID || 0);
 const API_HASH = process.env.API_HASH || '';
 const PORT = Number(process.env.PORT || 8082);
+// ডিফল্টে শুধু এই মেশিন থেকে (loopback) — LAN/ইন্টারনেটে খুলতে চাইলে HOST=0.0.0.0 দিন
+const HOST = process.env.HOST || '127.0.0.1';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const SESSIONS_FILE = process.env.SESSIONS_FILE || path.join(path.dirname(new URL(import.meta.url).pathname), 'sessions.json');
+const MAX_JSON_BYTES = 1024 * 1024; // ১ MB — auth/delete JSON
+const MAX_UPLOAD_BYTES = Math.max(1, Number(process.env.MAX_UPLOAD_MB || 2100)) * 1024 * 1024;
 
 const sessions = new Map(); // sessionId -> { client, user }
 const temps = new Map(); // tempId -> client (চলমান লগইন)
@@ -22,7 +30,7 @@ function loadSessions() {
   try {
     const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
     for (const [id, rec] of Object.entries(raw)) {
-      const client = new TelegramClient(new StringSession(rec.stringSession), rec.apiId, rec.apiHash, { connectionRetries: 2 });
+      const client = new TelegramClient(new StringSession(rec.stringSession), rec.apiId || API_ID, rec.apiHash || API_HASH, { connectionRetries: 2 });
       sessions.set(id, { client, user: rec.user, connected: false });
     }
     console.log(`[proxy] ${sessions.size}টি সেভ করা সেশন লোড হয়েছে`);
@@ -36,7 +44,12 @@ function saveSessions() {
   for (const [id, s] of sessions) {
     out[id] = { stringSession: s.client.session.save(), apiId: API_ID, apiHash: API_HASH, user: s.user };
   }
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(out, null, 2));
+  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(out, null, 2), { mode: 0o600 });
+  try {
+    fs.chmodSync(SESSIONS_FILE, 0o600);
+  } catch {
+    /* Windows/কিছু ফাইলে chmod নেই */
+  }
 }
 
 async function ensure(s) {
@@ -47,26 +60,65 @@ async function ensure(s) {
   return s.client;
 }
 
-function cors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function originAllowed(origin) {
+  if (!origin) return true; // ব্রাউজার নয় (অ্যাপ/curl)
+  if (ALLOWED_ORIGINS.includes('*') || ALLOWED_ORIGINS.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function cors(req, res) {
+  const origin = req?.headers?.origin;
+  if (origin && originAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-Session-Id');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
 }
 
 function json(res, code, obj) {
-  cors(res);
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(obj));
+}
+
+// ─── সাধারণ রেট-লিমিট (বিশেষ করে auth এন্ডপয়েন্টে SMS/কোড স্প্যাম ঠেকাতে) ───
+const hits = new Map();
+function rateLimit(req, route, limit = 12, windowMs = 60_000) {
+  const ip = req.socket?.remoteAddress || 'unknown';
+  const key = `${ip}|${route}`;
+  const now = Date.now();
+  const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  if (arr.length >= limit) return false;
+  arr.push(now);
+  hits.set(key, arr);
+  if (hits.size > 5000) hits.clear();
+  return true;
 }
 
 function errText(e) {
   return e?.errorMessage || e?.message || String(e);
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = MAX_JSON_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > maxBytes) {
+        reject(new Error(`অনুরোধ খুব বড় — সর্বোচ্চ ${Math.round(maxBytes / 1024 / 1024)} MB`));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
@@ -77,7 +129,6 @@ function newClient(sessionString = '') {
 }
 
 function finalize(client, res) {
-  const user = client.entity ? null : null;
   return (async () => {
     const me = await client.getMe();
     const sessionId = crypto.randomUUID();
@@ -88,11 +139,13 @@ function finalize(client, res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  cors(res);
+  cors(req, res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     return res.end();
   }
+  const origin = req.headers.origin;
+  if (origin && !originAllowed(origin)) return json(res, 403, { error: 'origin অনুমোদিত নয়' });
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const p = url.pathname;
   try {
@@ -101,6 +154,7 @@ const server = http.createServer(async (req, res) => {
     if (!API_ID || !API_HASH) return json(res, 500, { error: 'প্রক্সিতে API_ID/API_HASH সেট করা নেই (my.telegram.org থেকে নিন)' });
 
     if (p === '/auth/sendCode' && req.method === 'POST') {
+      if (!rateLimit(req, 'sendCode')) return json(res, 429, { error: 'অনেকবার চেষ্টা — ১ মিনিট পর আবার' });
       const { phone } = JSON.parse((await readBody(req)).toString() || '{}');
       const client = newClient();
       await client.connect();
@@ -110,6 +164,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/auth/signIn' && req.method === 'POST') {
+      if (!rateLimit(req, 'signIn')) return json(res, 429, { error: 'অনেকবার চেষ্টা — ১ মিনিট পর আবার' });
       const { phone, code, phoneCodeHash } = JSON.parse((await readBody(req)).toString() || '{}');
       const client = temps.get(phoneCodeHash) || newClient();
       if (!temps.has(phoneCodeHash)) await client.connect();
@@ -128,6 +183,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/auth/password' && req.method === 'POST') {
+      if (!rateLimit(req, 'password', 8)) return json(res, 429, { error: 'অনেকবার চেষ্টা — ১ মিনিট পর আবার' });
       const { tempId, password } = JSON.parse((await readBody(req)).toString() || '{}');
       const client = temps.get(tempId);
       if (!client) return json(res, 404, { error: 'লগইন সেশনের মেয়াদ শেষ — আবার কোড পাঠান' });
@@ -144,8 +200,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/file/upload' && req.method === 'POST') {
       const name = url.searchParams.get('name') || req.headers['x-file-name'] || 'file';
-      const buf = await readBody(req);
-      cors(res);
+      const buf = await readBody(req, MAX_UPLOAD_BYTES);
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
       try {
         const msg = await client.sendFile('me', {
@@ -170,7 +225,6 @@ const server = http.createServer(async (req, res) => {
       const msg = msgs?.[0];
       if (!msg?.media) return json(res, 404, { error: 'মেসেজে ফাইল নেই' });
       const buf = await client.downloadMedia(msg, {});
-      cors(res);
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length });
       return res.end(buf);
     }
@@ -201,4 +255,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 loadSessions();
-server.listen(PORT, () => console.log(`[proxy] TeleCove MTProto প্রক্সি চালু: http://localhost:${PORT} (API_ID ${API_ID ? 'সেট আছে' : 'সেট নেই'})`));
+server.listen(PORT, HOST, () => {
+  console.log(`[proxy] TeleCove MTProto প্রক্সি চালু: http://${HOST}:${PORT} (API_ID ${API_ID ? 'সেট আছে' : 'সেট নেই'})`);
+  if (HOST !== '127.0.0.1' && HOST !== 'localhost' && HOST !== '::1') {
+    console.warn('[proxy] ⚠️ HOST নেটওয়ার্কে খোলা — auth এন্ডপয়েন্টে রেট-লিমিট আছে, তবু বিশ্বস্ত নেটওয়ার্কে চালান।');
+  }
+});

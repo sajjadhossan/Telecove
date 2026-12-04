@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, Image, Modal, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -252,6 +253,20 @@ export function CodeBlock({ code }: { code: string }) {
       <IconBtn name="copy-outline" size={17} color="#9FD3F5" onPress={copy} style={{ position: 'absolute', top: 6, right: 6 }} />
     </View>
   );
+}
+
+// ওয়েবে সরাসরি <img> (blob/data URI নির্ভরযোগ্য); নেটিভে string হলে RN Image, native image ref হলে expo-image
+export function MediaThumb({ uri, style, fit = 'cover', onError }: { uri: any; style?: any; fit?: 'cover' | 'contain'; onError?: () => void }) {
+  if (Platform.OS === 'web') {
+    if (typeof uri !== 'string') return null;
+    return React.createElement('img', {
+      src: uri,
+      onError,
+      style: { display: 'block', objectFit: fit, ...(style as any) },
+    });
+  }
+  if (typeof uri === 'string') return <Image source={{ uri }} style={style} resizeMode={fit} onError={onError} />;
+  return <ExpoImage source={uri} style={style} contentFit={fit} />;
 }
 
 export function Loading({ label }: { label?: string }) {

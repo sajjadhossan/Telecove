@@ -10,9 +10,11 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
 import { AppProvider, useApp, useTheme } from './state/AppContext';
 import { ToastHost } from './components/ui';
+import { LockScreen } from './components/LockScreen';
 import WelcomeScreen from './screens/WelcomeScreen';
 import ConnectScreen from './screens/ConnectScreen';
 import SyncingScreen from './screens/SyncingScreen';
+import BotSetupScreen from './screens/BotSetupScreen';
 import HomeScreen from './screens/HomeScreen';
 import DriveScreen from './screens/DriveScreen';
 import FolderScreen from './screens/FolderScreen';
@@ -93,6 +95,7 @@ function Root() {
           {state.session ? (
             <>
               <Stack.Screen name="Main" component={MainTabs} options={{ animation: 'fade' }} />
+              <Stack.Screen name="BotSetupManage" component={BotSetupScreen} />
               <Stack.Screen name="Folder" component={FolderScreen} />
               <Stack.Screen name="FileDetail" component={FileDetailScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
               <Stack.Screen name="DevGuide" component={DevGuideScreen} />
@@ -102,10 +105,12 @@ function Root() {
               <Stack.Screen name="Welcome" component={WelcomeScreen} options={{ animation: 'fade' }} />
               <Stack.Screen name="Connect" component={ConnectScreen} />
               <Stack.Screen name="Syncing" component={SyncingScreen} options={{ animation: 'fade' }} />
+              <Stack.Screen name="BotSetup" component={BotSetupScreen} />
             </>
           )}
         </Stack.Navigator>
       </NavigationContainer>
+      {state.locked && <LockScreen />}
       <ToastHost />
       <StatusBar style={c.dark ? 'light' : 'dark'} />
     </View>

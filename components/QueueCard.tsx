@@ -6,16 +6,20 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { QueueItem } from '../lib/types';
 import { CATEGORIES, formatBytes } from '../lib/format';
 import { errorHint } from '../lib/errorHints';
+import { previewUriFor } from '../lib/fileSource';
+import { useVideoThumb } from '../lib/videoThumb';
 import { useApp, useTheme, MAX_AUTO_RETRIES } from '../state/AppContext';
-import { Card, GhostButton, IconBtn, ProgressBar } from './ui';
+import { Card, GhostButton, IconBtn, MediaThumb, ProgressBar } from './ui';
 
 export function QueueCard({ item }: { item: QueueItem }) {
   const c = useTheme();
-  const { state, dispatch, renewWatchAndScan, pickAndQueue } = useApp();
+  const { state, dispatch, renewWatchAndScan, renewDestAndRetry, pickAndQueue } = useApp();
   const navigation = useNavigation<any>();
   const meta = CATEGORIES[item.category];
   const remaining = item.size * (1 - item.progress / 100);
   const hint = item.status === 'error' ? errorHint(item.error, state.session?.mode) : null;
+  const vthumb = useVideoThumb(item.sourceId, item.category);
+  const thumb = item.category === 'photos' ? previewUriFor(item.sourceId) : vthumb;
 
   const onHint = () => {
     if (!hint) return;
@@ -49,9 +53,13 @@ export function QueueCard({ item }: { item: QueueItem }) {
   return (
     <Card pad={false} style={{ padding: 12, marginBottom: 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <LinearGradient colors={meta.grad} style={{ width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' }}>
-          <Ionicons name={(item.direction === 'restore' ? 'download' : meta.icon) as any} size={17} color="#fff" />
-        </LinearGradient>
+        {thumb ? (
+          <MediaThumb uri={thumb} style={{ width: 36, height: 36, borderRadius: 11 }} />
+        ) : (
+          <LinearGradient colors={meta.grad} style={{ width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name={(item.direction === 'restore' ? 'download' : meta.icon) as any} size={17} color="#fff" />
+          </LinearGradient>
+        )}
         <View style={{ flex: 1 }}>
           <Text style={{ color: c.text, fontSize: 13.5, fontWeight: '600' }} numberOfLines={1} ellipsizeMode="middle">{item.name}</Text>
           <Text style={{ color: c.sub, fontSize: 11, marginTop: 1 }}>
@@ -87,6 +95,9 @@ export function QueueCard({ item }: { item: QueueItem }) {
           <Text style={{ color: c.sub, fontSize: 10, fontFamily: 'monospace', marginTop: 6 }} numberOfLines={1}>{p}</Text>
         ) : null;
       })()}
+      {item.needsPermission && item.status === 'waiting' && (
+        <GhostButton small label="অনুমতি নবায়ন করুন" icon="shield-checkmark" onPress={() => void renewDestAndRetry()} style={{ marginTop: 8 }} />
+      )}
       {item.conflict && item.status === 'waiting' && (
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
           <GhostButton small label="ওভাররাইট" onPress={() => dispatch({ type: 'RESOLVE_CONFLICT', id: item.id, choice: 'overwrite' })} style={{ flex: 1 }} />

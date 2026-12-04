@@ -179,7 +179,7 @@ export default function BackupScreen() {
           onPress={() => dispatch({ type: 'RESTORE_FILES', cloudIds: restoreIds })}
         />
         <Text style={{ color: c.sub, fontSize: 11.5, marginTop: 10, lineHeight: 17, textAlign: 'center' }}>
-          {state.session?.mode === 'mtproto'
+          {state.session?.mode === 'mtproto' || state.session?.mode === 'direct'
             ? 'Saved Messages থেকে আসল ডাউনলোড (২ GB/ফাইল পর্যন্ত) — ফাইল ডিভাইসে সেভ/শেয়ার হবে'
             : 'টেলিগ্রাম থেকে আসল ডাউনলোড (Bot API-তে ২০ MB/ফাইল; Local Server-এ ২০০০ MB) — ফাইল ডিভাইসে সেভ/শেয়ার হবে'}
         </Text>

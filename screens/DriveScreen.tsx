@@ -28,7 +28,7 @@ export default function DriveScreen({ navigation }: any) {
 
   const sync = () => {
     setRefreshing(true);
-    if (state.session?.mode === 'mtproto') {
+    if (state.session?.mode === 'mtproto' || state.session?.mode === 'direct') {
       void refreshIndex().finally(() => setRefreshing(false));
       return;
     }
@@ -110,7 +110,7 @@ export default function DriveScreen({ navigation }: any) {
           keyExtractor={(f) => f.id}
           ListHeaderComponent={foldersHeader}
           renderItem={({ item }) => (
-            <FileRow name={item.name} category={item.category} size={item.size} at={item.uploadedAt} duplicate={dupSet.has(item.id)} onPress={() => navigation.navigate('FileDetail', { fileId: item.id })} />
+            <FileRow name={item.name} category={item.category} size={item.size} at={item.uploadedAt} thumbSourceId={item.sourceId} duplicate={dupSet.has(item.id)} onPress={() => navigation.navigate('FileDetail', { fileId: item.id })} />
           )}
           ListEmptyComponent={<EmptyState icon="search" title="কিছু পাওয়া যায়নি" sub={`"${query}" নামে কোনো ফাইল ক্লাউডে নেই`} />}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
