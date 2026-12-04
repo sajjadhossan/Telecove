@@ -22,20 +22,60 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const SESSIONS_FILE = process.env.SESSIONS_FILE || path.join(path.dirname(new URL(import.meta.url).pathname), 'sessions.json');
 const MAX_JSON_BYTES = 1024 * 1024; // ১ MB — auth/delete JSON
 const MAX_UPLOAD_BYTES = Math.max(1, Number(process.env.MAX_UPLOAD_MB || 2100)) * 1024 * 1024;
+const PROXY_TOKEN = (process.env.PROXY_TOKEN || '').trim();
+const PROXY_TOKEN_REQUIRED = PROXY_TOKEN.length > 0;
+// Sessions ফাইলে MTProto session string থাকে — চাইলে AES-256-GCM দিয়ে এনক্রিপ্ট করা যায়
+const SESSIONS_KEY = (process.env.SESSIONS_ENCRYPTION_KEY || '').trim();
 
 const sessions = new Map(); // sessionId -> { client, user }
 const temps = new Map(); // tempId -> client (চলমান লগইন)
 
+function sessionCipherKey() {
+  // scrypt দিয়ে পাসফ্রেজ → ৩২-বাইট কী
+  return crypto.scryptSync(SESSIONS_KEY, 'telecove:sessions:v1', 32);
+}
+
+function encryptSessions(plain) {
+  const iv = crypto.randomBytes(12);
+  const key = sessionCipherKey();
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return JSON.stringify({
+    v: 1,
+    alg: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64'),
+  });
+}
+
+function decryptSessions(raw) {
+  const box = JSON.parse(raw);
+  if (!box || box.v !== 1) return box; // পুরনো প্লেইন-টেক্সট JSON
+  const key = sessionCipherKey();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(box.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(box.tag, 'base64'));
+  const plain = Buffer.concat([decipher.update(Buffer.from(box.data, 'base64')), decipher.final()]);
+  return JSON.parse(plain.toString('utf8'));
+}
+
 function loadSessions() {
   try {
-    const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-    for (const [id, rec] of Object.entries(raw)) {
+    const raw = fs.readFileSync(SESSIONS_FILE, 'utf8');
+    if (!SESSIONS_KEY && /^\s*\{\s*"v"\s*:\s*1\b/.test(raw)) {
+      console.warn('[proxy] ⚠️ সেশন ফাইল এনক্রিপ্টেড, কিন্তু SESSIONS_ENCRYPTION_KEY সেট নেই — সেশন লোড হয়নি।');
+      return;
+    }
+    const parsed = SESSIONS_KEY ? decryptSessions(raw) : JSON.parse(raw);
+    for (const [id, rec] of Object.entries(parsed)) {
       const client = new TelegramClient(new StringSession(rec.stringSession), rec.apiId || API_ID, rec.apiHash || API_HASH, { connectionRetries: 2 });
       sessions.set(id, { client, user: rec.user, connected: false });
     }
     console.log(`[proxy] ${sessions.size}টি সেভ করা সেশন লোড হয়েছে`);
-  } catch {
-    /* প্রথম রান */
+    // পুরনো প্লেইন ফাইল থাকলে কী দেওয়া মাত্র এনক্রিপ্ট করে রাখি
+    if (SESSIONS_KEY && !/^\s*\{\s*"v"\s*:\s*1\b/.test(raw)) saveSessions();
+  } catch (e) {
+    if (e?.code !== 'ENOENT') console.warn('[proxy] সেশন ফাইল পড়া যায়নি:', e?.message || e);
   }
 }
 
@@ -44,7 +84,9 @@ function saveSessions() {
   for (const [id, s] of sessions) {
     out[id] = { stringSession: s.client.session.save(), apiId: API_ID, apiHash: API_HASH, user: s.user };
   }
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(out, null, 2), { mode: 0o600 });
+  const plain = JSON.stringify(out);
+  const body = SESSIONS_KEY ? encryptSessions(plain) : JSON.stringify(out, null, 2);
+  fs.writeFileSync(SESSIONS_FILE, body, { mode: 0o600 });
   try {
     fs.chmodSync(SESSIONS_FILE, 0o600);
   } catch {
@@ -77,7 +119,7 @@ function cors(req, res) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-Session-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-Session-Id, Authorization, X-Proxy-Token');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
@@ -138,6 +180,17 @@ function finalize(client, res) {
   })();
 }
 
+function proxyAuthorized(req) {
+  if (!PROXY_TOKEN_REQUIRED) return true;
+  const auth = String(req.headers.authorization || '');
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    const token = auth.slice(7).trim();
+    return token.length === PROXY_TOKEN.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(PROXY_TOKEN));
+  }
+  const alt = String(req.headers['x-proxy-token'] || '').trim();
+  return alt.length === PROXY_TOKEN.length && crypto.timingSafeEqual(Buffer.from(alt), Buffer.from(PROXY_TOKEN));
+}
+
 const server = http.createServer(async (req, res) => {
   cors(req, res);
   if (req.method === 'OPTIONS') {
@@ -148,6 +201,7 @@ const server = http.createServer(async (req, res) => {
   if (origin && !originAllowed(origin)) return json(res, 403, { error: 'origin অনুমোদিত নয়' });
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const p = url.pathname;
+  if (p !== '/health' && !proxyAuthorized(req)) return json(res, 401, { error: 'proxy token প্রয়োজন বা ভুল' });
   try {
     if (p === '/health') return json(res, 200, { ok: true, mtproto: true, configured: !!(API_ID && API_HASH) });
 
@@ -256,7 +310,10 @@ const server = http.createServer(async (req, res) => {
 
 loadSessions();
 server.listen(PORT, HOST, () => {
-  console.log(`[proxy] TeleCove MTProto প্রক্সি চালু: http://${HOST}:${PORT} (API_ID ${API_ID ? 'সেট আছে' : 'সেট নেই'})`);
+  console.log(`[proxy] TeleCove MTProto প্রক্সি চালু: http://${HOST}:${PORT} (API_ID ${API_ID ? 'সেট আছে' : 'সেট নেই'}, TOKEN ${PROXY_TOKEN_REQUIRED ? 'চালু' : 'বন্ধ'})`);
+  if (!PROXY_TOKEN_REQUIRED) {
+    console.warn('[proxy] ⚠️ PROXY_TOKEN সেট নেই — localhost ছাড়া ব্যবহার করলে অবশ্যই PROXY_TOKEN দিন।');
+  }
   if (HOST !== '127.0.0.1' && HOST !== 'localhost' && HOST !== '::1') {
     console.warn('[proxy] ⚠️ HOST নেটওয়ার্কে খোলা — auth এন্ডপয়েন্টে রেট-লিমিট আছে, তবু বিশ্বস্ত নেটওয়ার্কে চালান।');
   }

@@ -12,12 +12,16 @@ export interface MtCfg {
   sessionId?: string;
 }
 
+const PROXY_TOKEN = (process.env.EXPO_PUBLIC_MT_PROXY_TOKEN || '').trim();
+const proxyHeaders = (extra: Record<string, string> = {}): Record<string, string> =>
+  PROXY_TOKEN ? { ...extra, Authorization: `Bearer ${PROXY_TOKEN}` } : extra;
+
 async function jcall<T = any>(proxy: string, route: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${proxy}${route}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: proxyHeaders({ 'Content-Type': 'application/json' }),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -60,6 +64,7 @@ export async function mtUpload(
   const ctrl = new AbortController();
   const res = await fetch(`${cfg.proxy}/file/upload?sessionId=${encodeURIComponent(cfg.sessionId || '')}&name=${encodeURIComponent(file.name)}`, {
     method: 'POST',
+    headers: proxyHeaders(),
     body: blob,
     signal: ctrl.signal,
   });
@@ -107,7 +112,7 @@ export async function mtDownload(
 ): Promise<{ status: string; name: string }> {
   const url = `${cfg.proxy}/file/download?sessionId=${encodeURIComponent(cfg.sessionId || '')}&msgId=${msgId}`;
   if (Platform.OS === 'web') {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: proxyHeaders() });
     if (!res.ok) {
       const j = await res.json().catch(() => null);
       throw new TgError(j?.error || `ডাউনলোড ব্যর্থ (HTTP ${res.status})`, res.status);
@@ -132,7 +137,7 @@ export async function mtDownload(
     return await saveRestoredBlob(name, blob, policy || 'overwrite');
   }
   const dest = `${FileSystem.cacheDirectory}${name}`;
-  const dl = FileSystem.createDownloadResumable(url, dest, {}, (pr) => onProgress(pr.totalBytesWritten, pr.totalBytesExpectedToWrite || pr.totalBytesWritten));
+  const dl = FileSystem.createDownloadResumable(url, dest, { headers: proxyHeaders() }, (pr) => onProgress(pr.totalBytesWritten, pr.totalBytesExpectedToWrite || pr.totalBytesWritten));
   const result = await dl.downloadAsync();
   if (!result?.uri) throw new TgError('ডাউনলোড সম্পন্ন হয়নি', 500);
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri);

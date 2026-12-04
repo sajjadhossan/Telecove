@@ -1,16 +1,17 @@
 import type { Session } from './types';
 import { deleteSecret, getSecret, setSecret } from './secureStore';
 
-// Session-এর ভেতরের গোপনীয় অংশগুলো (বট টোকেন, api_hash, MTProto session string)
+// Session-এর ভেতরের গোপনীয় অংশগুলো (বট টোকেন, api_hash, MTProto session)
 // মূল AppState JSON থেকে আলাদা রেখে SecureStore-এ সংরক্ষণ করা হয়।
-const FIELDS = ['botToken', 'apiHash', 'sessionString'] as const;
+// sessionId হলো proxy session-এর bearer handle — এটাও গোপন।
+const FIELDS = ['botToken', 'apiHash', 'sessionString', 'sessionId'] as const;
 type SecretField = (typeof FIELDS)[number];
 
-const sessionKey = (s: Session): string => `telecove:session:${s.userId || s.username || 'default'}`;
+export const sessionSecretsKey = (s: Session): string => `telecove:session:${s.userId || s.username || 'default'}`;
 
 export async function loadSessionSecrets(session: Session | null | undefined): Promise<Partial<Session>> {
   if (!session) return {};
-  const key = sessionKey(session);
+  const key = sessionSecretsKey(session);
   let stored: Partial<Record<SecretField, string>> = {};
   try {
     const raw = await getSecret(key);
@@ -44,7 +45,7 @@ export async function loadSessionSecrets(session: Session | null | undefined): P
 }
 
 export async function saveSessionSecrets(session: Session): Promise<void> {
-  const key = sessionKey(session);
+  const key = sessionSecretsKey(session);
   const data: Partial<Record<SecretField, string>> = {};
   for (const f of FIELDS) {
     const v = (session as any)[f];
@@ -55,7 +56,7 @@ export async function saveSessionSecrets(session: Session): Promise<void> {
 }
 
 export async function clearSessionSecrets(session: Session): Promise<void> {
-  await deleteSecret(sessionKey(session));
+  await deleteSecret(sessionSecretsKey(session));
 }
 
 export function withoutSessionSecrets(session: Session): Session {

@@ -34,9 +34,12 @@ export default function BotSetupScreen({ navigation, route }: any) {
     };
   }, []);
 
-  // আগে থেকে বট সেটআপ থাকলে লগইন সরাসরি এগিয়ে যায়
+  // আগে থেকে বট সেটআপ থাকলে, বা direct/mtproto লগইনে বট বাধ্যতামূলক না হলে সরাসরি এগিয়ে যায়
   useEffect(() => {
-    if (payload && state.botConfig) navigation.navigate('Syncing', payload);
+    if (!payload) return;
+    if (state.botConfig || payload.mode === 'direct' || payload.mode === 'mtproto') {
+      navigation.navigate('Syncing', payload);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

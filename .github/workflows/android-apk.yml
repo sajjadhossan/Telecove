@@ -8,7 +8,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: node node_modules/typescript/lib/tsc.js --noEmit
+      - name: Web export
+        run: node node_modules/expo/bin/cli export --platform web --output-dir dist-check
+
   build-apk:
+    needs: quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

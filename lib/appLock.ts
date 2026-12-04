@@ -1,18 +1,30 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
+import { pbkdf2Sha256Hex, randomHex, sha256Hex as sha256HexSync } from './sha256';
 
-// ─── আসল অ্যাপ লক: PIN লোকাল হ্যাশে (salt + SHA-256) সংরক্ষিত ───
+// ─── আসল অ্যাপ লক: PIN লোকাল হ্যাশে সংরক্ষিত ───
+// v2: PBKDF2-HMAC-SHA256. ওয়েবে WebCrypto, নেটিভে লোকাল pure-JS (bridge ছাড়া)।
+// পুরনো v1 salt+SHA-256 verify-এ সফল হলে স্বয়ংক্রিয়ভাবে v2-তে migrate হয়।
 const KEY = 'telecove:pin';
+// নেটিভ Hermes-এ pure-JS KDF ধীর — ২৫k রাউন্ড যথেষ্ট ভারী, UX ঠিক রাখে।
+const PBKDF2_ITERS = Platform.OS === 'web' ? 120_000 : 25_000;
 
-async function sha256(text: string): Promise<string> {
+const bytesToHex = (bytes: Uint8Array): string =>
+  Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function sha256Hex(text: string): Promise<string> {
+  return sha256HexSync(text);
+}
+
+async function pbkdf2Hex(pin: string, saltHex: string, iterations = PBKDF2_ITERS): Promise<string> {
   if (Platform.OS === 'web' && crypto?.subtle) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-    return Array.from(new Uint8Array(buf))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+    const salt = new Uint8Array(saltHex.match(/.{2}/g)!.map((h) => parseInt(h, 16)));
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256);
+    return bytesToHex(new Uint8Array(bits));
   }
-  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
+  return pbkdf2Sha256Hex(pin, saltHex, iterations);
 }
 
 export async function hasPin(): Promise<boolean> {
@@ -24,11 +36,9 @@ export async function hasPin(): Promise<boolean> {
 }
 
 export async function setPin(pin: string): Promise<void> {
-  const salt = Array.from(Crypto.getRandomValues(new Uint8Array(8)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const hash = await sha256(salt + ':' + pin);
-  await AsyncStorage.setItem(KEY, JSON.stringify({ salt, hash }));
+  const salt = randomHex(16, Crypto.getRandomValues);
+  const hash = await pbkdf2Hex(pin, salt);
+  await AsyncStorage.setItem(KEY, JSON.stringify({ v: 2, salt, hash, iters: PBKDF2_ITERS }));
 }
 
 export async function verifyPin(pin: string): Promise<boolean> {
@@ -36,8 +46,16 @@ export async function verifyPin(pin: string): Promise<boolean> {
     if ((await pinCooldown()) > 0) return false;
     const raw = await AsyncStorage.getItem(KEY);
     if (!raw) return false;
-    const { salt, hash } = JSON.parse(raw);
-    return (await sha256(salt + ':' + pin)) === hash;
+    const data = JSON.parse(raw);
+    const { salt, hash } = data;
+    if (data.v === 2) {
+      const ok = (await pbkdf2Hex(pin, salt, data.iters || PBKDF2_ITERS)) === hash;
+      return ok;
+    }
+    // v1 migration: old salt+SHA-256
+    const ok = (await sha256Hex(salt + ':' + pin)) === hash;
+    if (ok) await setPin(pin); // auto-migrate to v2
+    return ok;
   } catch {
     return false;
   }
@@ -93,19 +111,21 @@ export function generateRecoveryCode(): string {
 const normRec = (code: string) => code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
 export async function setRecoveryCode(code: string): Promise<void> {
-  const salt = Array.from(Crypto.getRandomValues(new Uint8Array(8)))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  const hash = await sha256(salt + ':' + normRec(code));
-  await AsyncStorage.setItem(REC_KEY, JSON.stringify({ salt, hash }));
+  const salt = randomHex(16, Crypto.getRandomValues);
+  const hash = await pbkdf2Hex(normRec(code), salt);
+  await AsyncStorage.setItem(REC_KEY, JSON.stringify({ v: 2, salt, hash, iters: PBKDF2_ITERS }));
 }
 
 export async function verifyRecoveryCode(code: string): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(REC_KEY);
     if (!raw) return false;
-    const { salt, hash } = JSON.parse(raw);
-    return (await sha256(salt + ':' + normRec(code))) === hash;
+    const data = JSON.parse(raw);
+    const { salt, hash } = data;
+    if (data.v === 2) return (await pbkdf2Hex(normRec(code), salt, data.iters || PBKDF2_ITERS)) === hash;
+    const ok = (await sha256Hex(salt + ':' + normRec(code))) === hash;
+    if (ok) await setRecoveryCode(code);
+    return ok;
   } catch {
     return false;
   }

@@ -21,16 +21,22 @@ API_ID=123456 API_HASH=abcdef0123456789 npm run proxy
 প্রক্সি এখন ডিফল্টে শুধু `127.0.0.1`-এ বাঁধে এবং শুধু localhost origin-কে CORS দেয়।
 
 ```bash
-# LAN-এর ফোন থেকে ব্যবহার করতে হলে (শুধু বিশ্বস্ত নেটওয়ার্কে):
-HOST=0.0.0.0 ALLOWED_ORIGINS=http://192.168.1.10:8081 npm run proxy
+# localhost-এ নিরাপদ রান (টোকেন সহ সুপারিশকৃত):
+PROXY_TOKEN=change-me API_ID=... API_HASH=... npm run proxy
 
-# আপলোডের সর্বোচ্চ সীমা বদলাতে:
-MAX_UPLOAD_MB=2100 npm run proxy
+# LAN-এর ফোন থেকে ব্যবহার করতে হলে (শুধু বিশ্বস্ত নেটওয়ার্কে):
+HOST=0.0.0.0 PROXY_TOKEN=change-me ALLOWED_ORIGINS=http://192.168.1.10:8081 \
+  API_ID=... API_HASH=... npm run proxy
+
+# অ্যাপ বিল্ডে প্রক্সি টোকেন দিতে:
+EXPO_PUBLIC_MT_PROXY_URL=http://192.168.1.10:8082 EXPO_PUBLIC_MT_PROXY_TOKEN=change-me npx expo start
 ```
 
+- `PROXY_TOKEN` সেট থাকলে `/health` ছাড়া সব route-এ `Authorization: Bearer <token>` বা `X-Proxy-Token` লাগবে
 - auth এন্ডপয়েন্টে IP-ভিত্তিক রেট-লিমিট আছে (কোড/SMS স্প্যাম ঠেকাতে)
 - JSON body ১ MB, আপলোড `MAX_UPLOAD_MB`-এ সীমিত
 - `server/sessions.json` `0600` permission-এ লেখা হয় — এটি কখনো কমিট/শেয়ার করবেন না
+- চাইলে সেশন ফাইল AES-256-GCM দিয়ে এনক্রিপ্ট করুন: `SESSIONS_ENCRYPTION_KEY=long-passphrase` দিন। পুরনো প্লেইন ফাইল থাকলে কী দেওয়া মাত্রই স্বয়ংক্রিয়ভাবে এনক্রিপ্ট হয়ে যাবে
 
 ## এন্ডপয়েন্ট
 
@@ -48,6 +54,7 @@ MAX_UPLOAD_MB=2100 npm run proxy
 ## সেশন ও নিরাপত্তা
 
 - সেশন স্ট্রিং `server/sessions.json`-এ `0600` permission-এ সেভ হয় (প্রক্সি রিস্টার্টেও লগইন থাকে) — ফাইলটি গোপন রাখুন, এটি `.gitignore`-এ আছে
+- `SESSIONS_ENCRYPTION_KEY` দিলে ফাইলটি AES-256-GCM এনক্রিপ্টেড হয় এবং কী ছাড়া পড়া যায় না
 - MTProto সীমা: ২ GB/ফাইল (Premium ৪ GB), আনলিমিটেড স্টোরেজ
 - CORS শুধু localhost + `ALLOWED_ORIGINS`-কে অনুমোদন করে; ইন্টারনেটে খুললে SSH tunnel/রিভার্স প্রক্সি + auth যোগ করুন
 

@@ -11,7 +11,7 @@ import { isIgnored } from '../lib/ignore';
 import { renewDest } from '../lib/restoreDest';
 import { hasPin } from '../lib/appLock';
 import { getBotConfig } from '../lib/botConfig';
-import { loadSessionSecrets, saveSessionSecrets, withoutSessionSecrets } from '../lib/sessionSecrets';
+import { clearSessionSecrets, loadSessionSecrets, saveSessionSecrets, sessionSecretsKey, withoutSessionSecrets } from '../lib/sessionSecrets';
 import { DEFAULT_API_BASE, MAX_CONCURRENT_UPLOADS, TgError, deleteMessage, downloadFile, isLocalServer, uploadFile } from '../lib/telegram';
 import { DARK, LIGHT, AVATAR_COLORS, type Palette } from '../lib/theme';
 
@@ -563,6 +563,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     })();
   }, []);
 
+  // session বদলালে/লগআউটে আগের সিক্রেট (টোকেন, api_hash, session string/id) মুছে ফেলি
+  const prevSessionRef = useRef<Session | null>(null);
+  useEffect(() => {
+    if (!state.hydrated) return;
+    const prev = prevSessionRef.current;
+    const next = state.session;
+    prevSessionRef.current = next;
+    if (!prev) return;
+    if (!next || sessionSecretsKey(prev) !== sessionSecretsKey(next)) {
+      void clearSessionSecrets(prev).catch(() => {});
+    }
+  }, [state.hydrated, state.session]);
+
+  // সেশন বদলালেই সাথে সাথে সিক্রেট সেভ করি — debounce-এর সাথে race এড়াতে
+  const savedSessionRef = useRef<Session | null>(null);
+  useEffect(() => {
+    if (!state.hydrated) return;
+    const s = state.session;
+    if (s === savedSessionRef.current) return;
+    savedSessionRef.current = s;
+    if (s) void saveSessionSecrets(s).catch(() => {});
+  }, [state.hydrated, state.session]);
+
   // নিষ্ক্রিয়তা টাইমআউট: নির্ধারিত মিনিট কোনো ইনপুট না এলে অটো-লক
   const lastActivity = useRef(Date.now());
   useEffect(() => {
@@ -626,7 +649,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const t = setTimeout(() => {
       const { session, settings, sources, cloud, queue, activity, deletedIds, watchName, watchPending, lastDailyRun, scan, ignored } = state;
       const safeQueue = queue.map((q) => (q.status === 'uploading' || (q.status === 'waiting' && !q.conflict && !q.needsPermission) ? { ...q, status: 'queued' as const, progress: 0 } : q));
-      if (session) void saveSessionSecrets(session).catch(() => {});
       const safeSession = session ? withoutSessionSecrets(session) : null;
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ session: safeSession, settings, sources, cloud, queue: safeQueue, activity: activity.slice(0, 200), deletedIds, watchName, watchPending, lastDailyRun, scan, ignored })).catch(() => {});
     }, 350);
@@ -689,7 +711,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const session = state.session;
     if (!session) return;
-    const bc = state.botConfig;
+    // botConfig শুধু bot মোডের জন্য; mtproto/direct সেশনে proxy/অ্যাকাউন্টই ব্যবহার হবে
+    const bc = !session.mode || session.mode === 'bot' ? state.botConfig : null;
     const cfg = bc
       ? { token: bc.token, apiBase: bc.apiBase }
       : { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };
@@ -773,7 +796,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const session = state.session;
     if (!session || state.deletePending.length === 0) return;
-    const bc = state.botConfig;
+    // botConfig শুধু bot মোডের জন্য; mtproto/direct সেশনে proxy/অ্যাকাউন্টই ব্যবহার হবে
+    const bc = !session.mode || session.mode === 'bot' ? state.botConfig : null;
     const cfg = bc
       ? { token: bc.token, apiBase: bc.apiBase }
       : { token: session.botToken, apiBase: state.settings.apiBase, proxy: session.mode === 'mtproto' ? session.proxyUrl : undefined, sessionId: session.sessionId };

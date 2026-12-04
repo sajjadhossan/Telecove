@@ -7,7 +7,7 @@
 ## ✨ ফিচার
 
 - **আসল টেলিগ্রাম লগইন** — @BotFather টোকেন যাচাই (`getMe`) → টেলিগ্রামে Start চাপলে `getUpdates` থেকে আসল ইউজার প্রোফাইল + চ্যাট শনাক্ত; টোকেন/সেশন নেটিভে OS-এনক্রিপ্টেড SecureStore-এ সংরক্ষিত
-- **ফোন নম্বর লগইন (MTProto)** — ফোন → টেলিগ্রাম কোড → 2FA পাসওয়ার্ড; ওয়েবে সরাসরি GramJS (api_id/api_hash), নেটিভে `EXPO_PUBLIC_MT_PROXY_URL` দিলে Node+GramJS প্রক্সি; ফাইল যায় Saved Messages-এ (২ GB/ফাইল) — গাইড: [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
+- **ফোন নম্বর লগইন (MTProto API ID/hash)** — ফোন → টেলিগ্রাম কোড → 2FA; ওয়েবে GramJS, নেটিভে `EXPO_PUBLIC_MT_PROXY_URL` দিলে Node+GramJS প্রক্সি (proxy token support সহ); ফাইল Saved Messages-এ (২ GB/ফাইল) — [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
 - **A to Z অটো ব্যাকআপ** — ৭ ক্যাটাগরি: ছবি, ভিডিও, অডিও, ডকুমেন্ট, অ্যাপ (APK), কন্টাক্ট, অন্যান্য
 - **ব্যাকআপ ইঞ্জিন** — ২টি প্যারালাল আপলোড, লাইভ প্রগ্রেস ও MB/s স্পিড, এরর + রিট্রাই, pause/resume/cancel
 - **স্মার্ট শর্ত** — শুধু ওয়াই-ফাই, শুধু চার্জিংয়ের সময়, স্ক্যান শিডিউল (তাত্ক্ষণিক/১৫মি/১ঘণ্টা/দৈনিক), ক্যাটাগরি টগল

@@ -61,7 +61,10 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "proxy": "node server/proxy.mjs"
+    "proxy": "node server/proxy.mjs",
+    "check:live": "node scripts/live_check.mjs",
+    "typecheck": "node node_modules/typescript/lib/tsc.js --noEmit",
+    "build:web": "node node_modules/expo/bin/cli export --platform web --output-dir dist"
   },
   "private": true
 }
