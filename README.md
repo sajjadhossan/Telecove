@@ -7,7 +7,7 @@
 ## ✨ ফিচার
 
 - **আসল টেলিগ্রাম লগইন** — @BotFather টোকেন যাচাই (`getMe`) → টেলিগ্রামে Start চাপলে `getUpdates` থেকে আসল ইউজার প্রোফাইল + চ্যাট শনাক্ত; টোকেন/সেশন নেটিভে OS-এনক্রিপ্টেড SecureStore-এ সংরক্ষিত
-- **ফোন নম্বর লগইন (MTProto API ID/hash)** — ফোন → টেলিগ্রাম কোড → 2FA; ওয়েবে GramJS, নেটিভে `EXPO_PUBLIC_MT_PROXY_URL` দিলে Node+GramJS প্রক্সি (proxy token support সহ); ফাইল Saved Messages-এ (২ GB/ফাইল) — [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
+- **ফোন নম্বর লগইন (MTProto API ID/hash)** — ফোন → টেলিগ্রাম কোড → 2FA; ওয়েবে GramJS, নেটিভে `EXPO_PUBLIC_MT_PROXY_URL` দিলে Node+GramJS প্রক্সি (proxy token support সহ); ফাইল স্বয়ংক্রিয় **TeleCove Vault** private চ্যানেলে (২ GB/ফাইল), ব্যর্থ হলে Saved Messages-এ fallback — [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
 - **A to Z অটো ব্যাকআপ** — ৭ ক্যাটাগরি: ছবি, ভিডিও, অডিও, ডকুমেন্ট, অ্যাপ (APK), কন্টাক্ট, অন্যান্য
 - **ব্যাকআপ ইঞ্জিন** — ২টি প্যারালাল আপলোড, লাইভ প্রগ্রেস ও MB/s স্পিড, এরর + রিট্রাই, pause/resume/cancel
 - **স্মার্ট শর্ত** — শুধু ওয়াই-ফাই, শুধু চার্জিংয়ের সময়, স্ক্যান শিডিউল (তাত্ক্ষণিক/১৫মি/১ঘণ্টা/দৈনিক), ক্যাটাগরি টগল
@@ -35,16 +35,22 @@ npx expo start --web    # ব্রাউজারে
 
 কোডবেস অ্যাকাউন্ট-নিরপেক্ষ (অন্য অ্যাকাউন্টের owner/projectId/updates URL নেই — `app.json` থেকেও সরানো হয়েছে)। নতুন remote-এ পুশের কমান্ড ও EAS রি-লিংক: [`docs/GITHUB_GUIDE.md`](docs/GITHUB_GUIDE.md)।
 
-## 📦 APK ও GitHub Release (অটোমেটেড)
+## 📦 APK ডাউনলোড (সরাসরি)
 
-রিপোতে `.github/workflows/android-apk.yml` আছে — **main-এ push করলেই GitHub Actions Android APK বানাবে** (Actions → artifact `telecove-apk`)। **`v*` ট্যাগ push করলে APK-সহ GitHub Release তৈরি হবে**:
+**সর্বশেষ APK:** [github.com/sajjadhossan/Telecove/releases/latest](https://github.com/sajjadhossan/Telecove/releases/latest)
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+- APK-টি **debug-signed** — ফোনে সরাসরি ইনস্টল করা যায় (Unknown sources / Install unknown apps অনুমতি দিতে হবে)
+- Android 7+ এ চলবে; ইনস্টল করার পর অ্যাপের নাম **TeleCove**
+- প্রথমবার চালু করে **🤖 বট টোকেন** দিয়ে লগইন করাই সবচেয়ে সহজ (ফোন-লগইন নেটিভে প্রক্সি ছাড়া চলে না)
 
-APK-টি debug-signed (সাইডলোড/ইনস্টলযোগ্য)। Play Store-এর signed release চাইলে EAS ব্যবহার করুন:
+> APK বিল্ড ও রিলিজ স্বয়ংক্রিয়: `.github/workflows/android-apk.yml`। `v*` ট্যাগ push করলে GitHub Release-এ APK যুক্ত হয়:
+>
+> ```bash
+> git tag v1.0.0
+> git push origin v1.0.0
+> ```
+
+Play Store-এর signed release চাইলে EAS ব্যবহার করুন:
 
 ```bash
 npm i -g eas-cli && eas login
