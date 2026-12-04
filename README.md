@@ -39,7 +39,7 @@ npx expo start --web    # ব্রাউজারে
 
 **সর্বশেষ APK:** [github.com/sajjadhossan/Telecove/releases/latest](https://github.com/sajjadhossan/Telecove/releases/latest)
 
-- APK-টি **debug-signed** — ফোনে সরাসরি ইনস্টল করা যায় (Unknown sources / Install unknown apps অনুমতি দিতে হবে)
+- APK-টি **release build** (JS বান্ডল ভেতরে, Metro ছাড়াই চলে) — ডিবাগ কী দিয়ে signed, তাই ফোনে সরাসরি ইনস্টল করা যায় (Unknown sources / Install unknown apps অনুমতি দিতে হবে)
 - Android 7+ এ চলবে; ইনস্টল করার পর অ্যাপের নাম **TeleCove**
 - প্রথমবার চালু করে **🤖 বট টোকেন** দিয়ে লগইন করাই সবচেয়ে সহজ (ফোন-লগইন নেটিভে প্রক্সি ছাড়া চলে না)
 
