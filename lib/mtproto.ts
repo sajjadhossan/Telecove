@@ -56,7 +56,7 @@ export async function mtUpload(
   file: { blob?: Blob; uri?: string; name: string; mime: string },
   onProgress: (sent: number, total: number) => void,
   shouldAbort: () => boolean,
-): Promise<{ msgId: number; size?: number }> {
+): Promise<{ msgId: number; size?: number; fileId: string; chatId?: number }> {
   let blob = file.blob;
   if (!blob && file.uri) blob = await (await fetch(file.uri)).blob();
   if (!blob) throw new TgError('ফাইল পড়া যায়নি', 410);
@@ -77,6 +77,8 @@ export async function mtUpload(
   let buf = '';
   let msgId = 0;
   let size: number | undefined;
+  let fileId = '';
+  let chatId: number | undefined;
   for (;;) {
     if (shouldAbort()) {
       ctrl.abort();
@@ -94,23 +96,25 @@ export async function mtUpload(
       if (typeof ev.progress === 'number') onProgress((ev.progress / 100) * total, total);
       if (ev.done) {
         msgId = ev.msgId;
+        if (typeof ev.fileId === 'string' && ev.fileId) fileId = ev.fileId;
+        if (typeof ev.chatId === 'number' && ev.chatId !== 0) chatId = ev.chatId;
         if (typeof ev.size === 'number') size = ev.size;
       }
     }
   }
   if (!msgId) throw new TgError('প্রক্সি আপলোড সম্পন্ন করেনি', 500);
-  return { msgId, size };
+  return { msgId, size, fileId: fileId || String(msgId), chatId };
 }
 
 export async function mtDownload(
   cfg: MtCfg,
-  msgId: number,
+  fileId: string,
   name: string,
   onProgress: (sent: number, total: number) => void,
   shouldAbort: () => boolean,
   policy?: string,
 ): Promise<{ status: string; name: string }> {
-  const url = `${cfg.proxy}/file/download?sessionId=${encodeURIComponent(cfg.sessionId || '')}&msgId=${msgId}`;
+  const url = `${cfg.proxy}/file/download?sessionId=${encodeURIComponent(cfg.sessionId || '')}&fileId=${encodeURIComponent(fileId)}`;
   if (Platform.OS === 'web') {
     const res = await fetch(url, { headers: proxyHeaders() });
     if (!res.ok) {
@@ -144,11 +148,21 @@ export async function mtDownload(
   return { status: 'written', name };
 }
 
-export async function mtDelete(cfg: MtCfg, msgIds: number[]): Promise<void> {
-  await jcall(cfg.proxy, '/file/delete', { msgIds });
+export async function mtDelete(cfg: MtCfg, fileIds: string[]): Promise<void> {
+  await jcall(cfg.proxy, '/file/delete', { fileIds });
 }
 
-export async function mtList(cfg: MtCfg, limit = 100): Promise<{ msgId: number; name: string; size: number; date: number }[]> {
-  const r = await jcall<{ files: { msgId: number; name: string; size: number; date: number }[] }>(cfg.proxy, `/file/list?sessionId=${encodeURIComponent(cfg.sessionId || '')}&limit=${limit}`);
+export interface MtFile {
+  msgId: number;
+  fileId: string;
+  chat: 'vault' | 'me';
+  chatId?: number;
+  name: string;
+  size: number;
+  date: number;
+}
+
+export async function mtList(cfg: MtCfg, limit = 100): Promise<MtFile[]> {
+  const r = await jcall<{ files: MtFile[] }>(cfg.proxy, `/file/list?sessionId=${encodeURIComponent(cfg.sessionId || '')}&limit=${limit}`);
   return r.files || [];
 }

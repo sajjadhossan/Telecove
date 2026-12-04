@@ -7,7 +7,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { TelegramClient } from 'telegram';
+import { Api, TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 
 const API_ID = Number(process.env.API_ID || 0);
@@ -100,6 +100,70 @@ async function ensure(s) {
     s.connected = true;
   }
   return s.client;
+}
+
+// ─── ব্যক্তিগত Vault চ্যানেল ───
+// ফোন-লগইনের পর একবার "TeleCove Vault" নামে private megagroup তৈরি হয়; ফাইল সেখানেই থাকে।
+// তৈরি না হলে/আউট হয়ে গেলে সব অপারেশন Saved Messages-এ ফলব্যাক করে।
+const VAULT_TITLE = 'TeleCove Vault';
+// TELECOVE_VAULT=off দিলে পুরনো আচরণ — সরাসরি Saved Messages
+const VAULT_MODE = String(process.env.TELECOVE_VAULT || 'auto').toLowerCase();
+const vaultMissUntil = new Map(); // sessionId -> timestamp (FloodWait এড়াতে backoff)
+
+function parseRef(ref) {
+  const s = String(ref ?? '').trim();
+  const v = /^v:(\d+)$/.exec(s);
+  if (v) return { msgId: Number(v[1]), where: 'vault' };
+  const m = /^m:(\d+)$/.exec(s);
+  if (m) return { msgId: Number(m[1]), where: 'me' };
+  return { msgId: Number(s), where: 'me' };
+}
+
+async function findVault(client) {
+  for (const archived of [false, true]) {
+    try {
+      const dialogs = await client.getDialogs({ limit: 200, archived });
+      for (const d of dialogs) {
+        const e = d?.entity;
+        if (e && e.className === 'Channel' && e.title === VAULT_TITLE) return e;
+      }
+    } catch {
+      // ডায়ালগ লোড ব্যর্থ — পরের ধাপে/Saved Messages-এ ফলব্যাক
+    }
+  }
+  return null;
+}
+
+async function ensureVault(sessionId, s) {
+  if (VAULT_MODE === 'off') return null;
+  if (s.vault) return s.vault;
+  if (Date.now() < (vaultMissUntil.get(sessionId) || 0)) return null;
+  try {
+    let ch = await findVault(s.client);
+    if (!ch) {
+      const r = await s.client.invoke(
+        new Api.channels.CreateChannel({ title: VAULT_TITLE, about: 'TeleCove personal storage', megagroup: true }),
+      );
+      ch = (r?.chats || []).find((c) => c?.className === 'Channel') || null;
+      if (ch) {
+        // খালি চ্যানেল ডায়ালগে সহজে না পাওয়া যেতে পারে — একটি মার্কার বার্তা রাখি
+        try {
+          await s.client.sendMessage(ch, { message: 'TeleCove Vault — ব্যক্তিগত স্টোরেজ' });
+        } catch {
+          // মার্কার ব্যর্থ হলেও চ্যানেল ব্যবহার হবে
+        }
+      }
+    }
+    if (!ch) throw new Error('vault পাওয়া যায়নি');
+    s.vault = ch;
+    vaultMissUntil.delete(sessionId);
+    return ch;
+  } catch (e) {
+    // বার বার চেষ্টা করে FloodWait বাড়াব না
+    vaultMissUntil.set(sessionId, Date.now() + 10 * 60_000);
+    console.warn('[proxy] vault চ্যানেল নিশ্চিত করা যায়নি:', errText(e));
+    return null;
+  }
 }
 
 function originAllowed(origin) {
@@ -257,7 +321,9 @@ const server = http.createServer(async (req, res) => {
       const buf = await readBody(req, MAX_UPLOAD_BYTES);
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
       try {
-        const msg = await client.sendFile('me', {
+        const vault = await ensureVault(sessionId, s);
+        const target = vault || 'me';
+        const msg = await client.sendFile(target, {
           file: buf,
           fileName: String(name),
           forceDocument: true,
@@ -266,7 +332,9 @@ const server = http.createServer(async (req, res) => {
             res.write(`data: ${JSON.stringify({ progress: pct })}\n\n`);
           },
         });
-        res.write(`data: ${JSON.stringify({ done: true, msgId: Number(msg.id), size: Number(msg.document?.size || 0) })}\n\n`);
+        const ref = vault ? `v:${Number(msg.id)}` : String(Number(msg.id));
+        const chatId = vault ? Number(vault.id) : undefined;
+        res.write(`data: ${JSON.stringify({ done: true, msgId: Number(msg.id), fileId: ref, chatId, chat: vault ? 'vault' : 'me', size: Number(msg.document?.size || 0) })}\n\n`);
       } catch (e) {
         res.write(`data: ${JSON.stringify({ error: errText(e) })}\n\n`);
       }
@@ -274,8 +342,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/file/download' && req.method === 'GET') {
-      const msgId = Number(url.searchParams.get('msgId'));
-      const msgs = await client.getMessages('me', { ids: [msgId] });
+      const ref = url.searchParams.get('fileId') || url.searchParams.get('msgId') || '';
+      const { msgId, where } = parseRef(ref);
+      if (!Number.isFinite(msgId) || msgId <= 0) return json(res, 400, { error: 'ফাইল রেফারেন্স সঠিক নয়' });
+      const entity = where === 'vault' ? await ensureVault(sessionId, s) : 'me';
+      if (!entity) return json(res, 404, { error: 'TeleCove Vault পাওয়া যায়নি — আবার লগইন বা ইনডেক্স রিফ্রেশ করুন' });
+      const msgs = await client.getMessages(entity, { ids: [msgId] });
       const msg = msgs?.[0];
       if (!msg?.media) return json(res, 404, { error: 'মেসেজে ফাইল নেই' });
       const buf = await client.downloadMedia(msg, {});
@@ -284,22 +356,48 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/file/delete' && req.method === 'POST') {
-      const { msgIds } = JSON.parse((await readBody(req)).toString() || '{}');
-      await client.deleteMessages('me', (msgIds || []).map(Number), { revoke: true });
+      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const refs = body.fileIds || body.msgIds || [];
+      const groups = { vault: [], me: [] };
+      for (const r of refs) {
+        const { msgId, where } = parseRef(r);
+        if (Number.isFinite(msgId) && msgId > 0) groups[where].push(msgId);
+      }
+      for (const where of ['vault', 'me']) {
+        if (!groups[where].length) continue;
+        const entity = where === 'vault' ? await ensureVault(sessionId, s) : 'me';
+        if (!entity) continue;
+        await client.deleteMessages(entity, groups[where], { revoke: true });
+      }
       return json(res, 200, { ok: true });
     }
 
     if (p === '/file/list' && req.method === 'GET') {
       const limit = Number(url.searchParams.get('limit') || 100);
-      const msgs = await client.getMessages('me', { limit });
+      const vault = await ensureVault(sessionId, s);
+      const sources = [];
+      if (vault) sources.push(['vault', vault]);
+      sources.push(['me', 'me']);
       const out = [];
-      for (const m of msgs) {
-        const doc = m.document || m.photo || m.video || m.audio;
-        if (!doc) continue;
-        const nameAttr = (m.document?.attributes || []).find((a) => a.className === 'DocumentAttributeFilename');
-        out.push({ msgId: Number(m.id), name: nameAttr?.fileName || `telegram-${m.id}`, size: Number(m.document?.size || 0), date: Number(m.date) * 1000 });
+      for (const [chat, entity] of sources) {
+        const msgs = await client.getMessages(entity, { limit });
+        for (const m of msgs) {
+          const doc = m.document || m.photo || m.video || m.audio;
+          if (!doc) continue;
+          const nameAttr = (m.document?.attributes || []).find((a) => a.className === 'DocumentAttributeFilename');
+          out.push({
+            msgId: Number(m.id),
+            fileId: chat === 'vault' ? `v:${Number(m.id)}` : String(Number(m.id)),
+            chat,
+            chatId: chat === 'vault' ? Number(entity.id) : undefined,
+            name: nameAttr?.fileName || `telegram-${m.id}`,
+            size: Number(m.document?.size || 0),
+            date: Number(m.date) * 1000,
+          });
+        }
       }
-      return json(res, 200, { files: out });
+      out.sort((a, b) => b.date - a.date);
+      return json(res, 200, { files: out.slice(0, limit) });
     }
 
     return json(res, 404, { error: 'অজানা এন্ডপয়েন্ট' });

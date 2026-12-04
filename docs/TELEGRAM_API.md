@@ -55,11 +55,19 @@ docker run -d --name tg-bot-api \
 
 ## MTProto ইউজার অ্যাকাউন্ট (বাস্তবায়িত)
 
-Saved Messages-এ সরাসরি ইউজার-অ্যাকাউন্ট আপলোড (২ GB/ফাইল, Premium ৪ GB):
+ইউজার-অ্যাকাউন্ট দিয়ে সরাসরি আপলোড (২ GB/ফাইল, Premium ৪ GB):
 
 - **ওয়েব:** ব্রাউজার-সাইড GramJS — `lib/mtprotoDirect.web.ts`
 - **নেটিভ/ঐচ্ছিক:** Node+GramJS প্রক্সি — `server/proxy.mjs`, `EXPO_PUBLIC_MT_PROXY_URL` দিয়ে চালু
 - **লগইন স্ক্রিন:** API ID/hash একবার দিলে SecureStore-এ সেভ থাকে
+
+### অটো Vault চ্যানেল
+
+লগইনের পর অ্যাপ/প্রক্সি নিজে থেকেই **`TeleCove Vault`** নামে একটি private megagroup তৈরি করে (আগে থাকলে সেটাই ব্যবহার করে) এবং নতুন ফাইল সেখানে রাখে। তালিকা/ডাউনলোড/ডিলিট `v:<msgId>` রেফারেন্সে চলে, পুরনো Saved Messages ফাইল `<msgId>` দিয়ে আগের মতোই কাজ করে।
+
+- চ্যানেল তৈরি না হলে (FloodWait/লিমিট) **Saved Messages-এ ফলব্যাক** — কাজ আটকায় না
+- বন্ধ করতে: `EXPO_PUBLIC_TELECOVE_VAULT=off` (ওয়েব direct) / `TELECOVE_VAULT=off` (প্রক্সি)
+- Vault মানে private, কিন্তু **secret/E2E নয়** — Telegram cloud server ডেটা পড়তে পারে
 
 বিস্তারিত: [`MTProto_PROXY.md`](MTProto_PROXY.md)
 

@@ -68,8 +68,8 @@ export async function getUpdates(cfg: TgConfig, offset?: number, timeout = 0): P
   return call(cfg, 'getUpdates', { offset, timeout, allowed_updates: ['message'] });
 }
 
-export async function deleteMessage(cfg: TgConfig, chatId: number, messageId: number): Promise<void> {
-  if (cfg.proxy) return mtDelete({ proxy: cfg.proxy, sessionId: cfg.sessionId }, [messageId]);
+export async function deleteMessage(cfg: TgConfig, chatId: number, messageId: number, ref?: string): Promise<void> {
+  if (cfg.proxy) return mtDelete({ proxy: cfg.proxy, sessionId: cfg.sessionId }, [ref || String(messageId)]);
   await call(cfg, 'deleteMessage', { chat_id: chatId, message_id: messageId });
 }
 
@@ -99,6 +99,7 @@ export interface UploadHandle {
   fileId: string;
   messageId: number;
   size?: number; // টেলিগ্রামের ফেরত দেওয়া ফাইল-সাইজ (ইন্টিগ্রিটি ভেরিফিকেশন)
+  chatId?: number; // MTProto Vault চ্যানেলের id
 }
 
 // আসল আপলোড — multipart sendDocument, XHR upload.onprogress থেকে রিয়েল প্রগ্রেস
@@ -111,7 +112,7 @@ export async function uploadFile(
 ): Promise<UploadHandle> {
   if (cfg.proxy) {
     const r = await mtUpload({ proxy: cfg.proxy, sessionId: cfg.sessionId }, file, onProgress, shouldAbort);
-    return { fileId: String(r.msgId), messageId: r.msgId, size: r.size };
+    return { fileId: r.fileId || String(r.msgId), messageId: r.msgId, size: r.size, chatId: r.chatId };
   }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -157,7 +158,7 @@ export async function downloadFile(
   shouldAbort: () => boolean,
   policy?: string,
 ): Promise<{ status: string; name: string }> {
-  if (cfg.proxy) return mtDownload({ proxy: cfg.proxy, sessionId: cfg.sessionId }, Number(fileId), name, onProgress, shouldAbort, policy);
+  if (cfg.proxy) return mtDownload({ proxy: cfg.proxy, sessionId: cfg.sessionId }, fileId, name, onProgress, shouldAbort, policy);
   const path = await getFilePath(cfg, fileId);
   const url = fileUrl(cfg, path);
 
@@ -200,6 +201,11 @@ export async function downloadFile(
   return { status: 'written', name };
 }
 
-export function messageLink(chatId: number, msgId: number): string {
+export function messageLink(chatId: number, msgId: number, fileChatId?: number): string {
+  // Vault/চ্যানেলের entity id ঋণাত্মক (-100…) — Telegram-এর private post লিংক
+  if (typeof fileChatId === 'number' && fileChatId < 0) {
+    const internal = String(fileChatId).replace(/^-100/, '');
+    return `https://t.me/c/${internal}/${msgId}`;
+  }
   return `tg://openmessage?user_id=${chatId}&message_id=${msgId}`;
 }

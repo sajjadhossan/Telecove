@@ -294,7 +294,7 @@ function reducer(state: AppState, action: Action): AppState {
       let activity = state.activity;
       const now = Date.now();
       if (item.direction === 'backup' && action.msgId && action.fileId) {
-        const cf: CloudFile = { id: uid(), sourceId: item.sourceId, name: item.name, category: item.category, size: item.size, uploadedAt: now, msgId: action.msgId, fileId: action.fileId };
+        const cf: CloudFile = { id: uid(), sourceId: item.sourceId, name: item.name, category: item.category, size: item.size, uploadedAt: now, msgId: action.msgId, fileId: action.fileId, chatId: action.chatId };
         cloud = [...cloud, cf];
         activity = [{ id: uid(), type: 'backup' as const, title: item.name, subtitle: `${item.mode === 'auto' ? 'অটো' : 'ম্যানুয়াল'} ব্যাকআপ • টেলিগ্রাম মেসেজ #${action.msgId}`, category: item.category, size: item.size, at: now }, ...activity].slice(0, 250);
       } else if (item.direction === 'restore') {
@@ -407,19 +407,22 @@ function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'REFRESH_INDEX': {
-      const byMsg = new Map(state.cloud.map((c) => [c.msgId, c]));
+      // vault ও Saved Messages-এর msgId একই হতে পারে — তাই ফাইল-রেফারেন্স দিয়ে ডিডুপ
+      const keyOf = (c: CloudFile) => c.fileId || String(c.msgId);
+      const byRef = new Map(state.cloud.map((c) => [keyOf(c), c]));
       let added = 0;
       for (const f of action.files) {
         if (typeof f?.msgId !== 'number') continue;
-        if (!byMsg.has(f.msgId)) {
-          byMsg.set(f.msgId, f);
+        const k = keyOf(f);
+        if (!byRef.has(k)) {
+          byRef.set(k, f);
           added += 1;
         }
       }
       const entry: ActivityEntry = { id: uid(), type: 'scan', title: `Saved Messages রিফ্রেশ: ${added}টি নতুন ফাইল`, subtitle: 'টেলিগ্রাম ক্লাউড থেকে ইনডেক্স হালনাগাদ', at: Date.now() };
       return {
         ...state,
-        cloud: [...byMsg.values()],
+        cloud: [...byRef.values()],
         activity: [entry, ...state.activity].slice(0, 250),
         toast: { id: uid(), text: added > 0 ? `রিফ্রেশ সম্পন্ন — ${added}টি ফাইল ড্রাইভে যুক্ত` : 'ইনডেক্স আপ টু ডেট — নতুন ফাইল নেই', kind: 'success', ttl: 3 },
       };
@@ -746,7 +749,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (q.size > 2000 * MB) throw new TgError('MTProto সীমা: ২০০০ MB-র বেশি ফাইল সম্ভব নয়', 413);
             const r = await directUpload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, h.blob, q.name, onProgress, abortCheck);
             if (typeof r.size === 'number' && r.size > 0 && r.size !== q.size) throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
-            dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.msgId, fileId: String(r.msgId) });
+            dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.msgId, fileId: r.fileId || String(r.msgId), chatId: r.chatId });
             return;
           }
           if (!cfg.proxy && !isLocalServer(cfg) && q.size > 50 * MB) throw new TgError('টেলিগ্রাম সীমা: ৫০ MB-র বেশি আপলোড সম্ভব নয়। সেটিংসে Local Bot API Server যুক্ত করলে ২০০০ MB চলবে', 413);
@@ -756,12 +759,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (typeof r.size === 'number' && r.size > 0 && r.size !== q.size) {
             throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
           }
-          dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.messageId, fileId: r.fileId });
+          dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.messageId, fileId: r.fileId, chatId: r.chatId });
         } else {
           if (!q.fileId) throw new TgError('ফাইল আইডি নেই — ইনডেক্স পুরনো', 404);
           if (!cfg.proxy && !isLocalServer(cfg) && q.size > 20 * MB) throw new TgError('টেলিগ্রাম সীমা: ২০ MB-র বেশি ডাউনলোড সম্ভব নয়। সেটিংসে Local Bot API Server যুক্ত করুন', 413);
           const res = session.mode === 'direct'
-            ? await directDownload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, Number(q.fileId), q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict)
+            ? await directDownload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, q.fileId, q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict)
             : await downloadFile(cfg, q.fileId, q.name, onProgress, abortCheck, q.conflictChoice || state.settings.restoreConflict);
           if (res.status === 'skipped') dispatch({ type: 'ITEM_SKIPPED', id: q.id });
           else if (res.status === 'conflict') dispatch({ type: 'ITEM_CONFLICT', id: q.id });
@@ -809,8 +812,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const f = stateRef.current.cloud.find((c) => c.id === id);
         if (!f) continue;
         try {
-          if (session.mode === 'direct') await directDelete({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, [f.msgId]);
-          else await deleteMessage(cfg, session.chatId, f.msgId);
+          if (session.mode === 'direct') await directDelete({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, [f.fileId || f.msgId]);
+          else await deleteMessage(cfg, session.chatId, f.msgId, f.fileId);
           ok.push(id);
         } catch (e: any) {
           firstError = e?.message || 'টেলিগ্রাম ডিলিট প্রত্যাখ্যান করেছে';
@@ -881,13 +884,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : await mtList({ proxy: s.proxyUrl!, sessionId: s.sessionId }, 200);
       const mapped: CloudFile[] = files.map((f) => ({
         id: uid(),
-        sourceId: `tg:${f.msgId}`,
+        sourceId: `tg:${f.fileId || f.msgId}`,
         name: f.name,
         category: categoryFromName(f.name),
         size: f.size,
         uploadedAt: f.date || Date.now(),
         msgId: f.msgId,
-        fileId: String(f.msgId),
+        fileId: f.fileId || String(f.msgId),
+        chatId: f.chatId,
       }));
       dispatch({ type: 'REFRESH_INDEX', files: mapped });
     } catch (e: any) {

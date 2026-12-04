@@ -37,6 +37,7 @@ export interface CloudFile {
   uploadedAt: number;
   msgId: number;
   fileId: string;
+  chatId?: number; // Vault চ্যানেলের id (থাকলে deep-link এ ব্যবহৃত)
   restoredAt?: number;
 }
 
@@ -185,7 +186,7 @@ export type Action =
   | { type: 'ITEM_START'; id: string }
   | { type: 'ITEM_WAIT'; id: string; reason: string }
   | { type: 'ITEM_PROGRESS'; id: string; progress: number; speed: number }
-  | { type: 'ITEM_DONE'; id: string; msgId?: number; fileId?: string }
+  | { type: 'ITEM_DONE'; id: string; msgId?: number; fileId?: string; chatId?: number }
   | { type: 'ITEM_ERROR'; id: string; error: string }
   | { type: 'PAUSE_ITEM'; id: string }
   | { type: 'RESUME_ITEM'; id: string }

@@ -9,6 +9,15 @@ import { saveRestoredBlob } from './restoreDest';
 const clients = new Map<string, TelegramClient>();
 const pending = new Map<string, TelegramClient>();
 
+// ─── ব্যক্তিগত vault চ্যানেল (Saved Messages-এর পাশাপাশি) ───
+// চ্যানেল না পাওয়া গেলে/তৈরি না হলে সব অপারেশন Saved Messages-এ ফলব্যাক করে।
+const VAULT_TITLE = 'TeleCove Vault';
+// EXPO_PUBLIC_TELECOVE_VAULT=off দিলে পুরনো আচরণ — সরাসরি Saved Messages
+const VAULT_MODE = String(process.env.EXPO_PUBLIC_TELECOVE_VAULT || 'auto').toLowerCase();
+const vaults = new Map<string, any>();
+const vaultTasks = new Map<string, Promise<any | null>>();
+const vaultFailAt = new Map<string, number>();
+
 function newClient(creds: ApiCreds, sessionString = ''): TelegramClient {
   return new TelegramClient(new StringSession(sessionString), creds.apiId, creds.apiHash, {
     connectionRetries: 3,
@@ -21,6 +30,76 @@ function newClient(creds: ApiCreds, sessionString = ''): TelegramClient {
 async function connected(client: TelegramClient): Promise<TelegramClient> {
   if (!client.connected) await client.connect();
   return client;
+}
+
+async function findVault(client: TelegramClient): Promise<any | null> {
+  for (const archived of [false, true]) {
+    try {
+      const dialogs: any[] = await client.getDialogs({ limit: 200, archived });
+      for (const d of dialogs) {
+        const e: any = d?.entity;
+        if (e && e.className === 'Channel' && e.title === VAULT_TITLE) return e;
+      }
+    } catch {
+      // ডায়ালগ লোড ব্যর্থ — পরের ধাপে/Saved Messages-এ ফলব্যাক
+    }
+  }
+  return null;
+}
+
+async function ensureVault(client: TelegramClient, sessionString: string): Promise<any | null> {
+  if (VAULT_MODE === 'off') return null;
+  const cached = vaults.get(sessionString);
+  if (cached) return cached;
+  const running = vaultTasks.get(sessionString);
+  if (running) return running;
+  if (Date.now() < (vaultFailAt.get(sessionString) || 0)) return null;
+
+  const task = (async () => {
+    try {
+      let ch = await findVault(client);
+      if (!ch) {
+        const r: any = await client.invoke(
+          new Api.channels.CreateChannel({
+            title: VAULT_TITLE,
+            about: 'TeleCove personal storage',
+            megagroup: true,
+          }),
+        );
+        ch = (r?.chats || []).find((c: any) => c?.className === 'Channel') || null;
+        if (ch) {
+          // খালি চ্যানেল ডায়ালগ-লিস্টে না-ও দেখা যেতে পারে — একটি মার্কার বার্তা রাখি
+          try {
+            await client.sendMessage(ch, { message: 'TeleCove Vault — ব্যক্তিগত স্টোরেজ' });
+          } catch {
+            // মার্কার ব্যর্থ হলেও চ্যানেল ব্যবহার হবে
+          }
+        }
+      }
+      if (!ch) throw new Error('vault পাওয়া যায়নি');
+      vaults.set(sessionString, ch);
+      vaultFailAt.delete(sessionString);
+      return ch;
+    } catch {
+      // ১০ মিনিট backoff — বার বার চ্যানেল তৈরির চেষ্টা করে FloodWait বাড়াব না
+      vaultFailAt.set(sessionString, Date.now() + 10 * 60_000);
+      return null;
+    } finally {
+      vaultTasks.delete(sessionString);
+    }
+  })();
+  vaultTasks.set(sessionString, task);
+  return task;
+}
+
+function parseRef(ref: string | number): { msgId: number; where: 'vault' | 'me' } {
+  if (typeof ref === 'string') {
+    const v = /^v:(\d+)$/.exec(ref);
+    if (v) return { msgId: Number(v[1]), where: 'vault' };
+    const m = /^m:(\d+)$/.exec(ref);
+    if (m) return { msgId: Number(m[1]), where: 'me' };
+  }
+  return { msgId: Number(ref), where: 'me' };
 }
 
 export async function directSendCode(creds: ApiCreds, phone: string): Promise<{ phoneCodeHash: string }> {
@@ -42,6 +121,8 @@ async function finalize(client: TelegramClient): Promise<{ sessionString: string
   const me: any = await client.getMe();
   const sessionString = client.session.save() as unknown as string;
   clients.set(sessionString, client);
+  // লগইনের পর ব্যক্তিগত vault চ্যানেল নিশ্চিত করি (ব্যর্থ হলে Saved Messages-ই থাকবে)
+  void ensureVault(client, sessionString);
   return {
     sessionString,
     user: { id: Number(me.id), firstName: me.firstName || '', lastName: me.lastName || '', username: me.username || '' },
@@ -84,9 +165,11 @@ async function sessionClient(creds: ApiCreds, sessionString: string): Promise<Te
   return connected(c);
 }
 
-export async function directUpload(creds: ApiCreds, sessionString: string, blob: Blob, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean): Promise<{ msgId: number; size: number }> {
+export async function directUpload(creds: ApiCreds, sessionString: string, blob: Blob, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean): Promise<{ msgId: number; size: number; chat: 'vault' | 'me'; fileId: string; chatId?: number }> {
   const client = await sessionClient(creds, sessionString);
-  const msg: any = await client.sendFile('me', {
+  const vault = await ensureVault(client, sessionString);
+  const target = vault || 'me';
+  const msg: any = await client.sendFile(target, {
     file: blob,
     forceDocument: true,
     attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
@@ -95,12 +178,22 @@ export async function directUpload(creds: ApiCreds, sessionString: string, blob:
       onProgress(Number(args[0]), Number(args[1] ?? blob.size));
     },
   });
-  return { msgId: Number(msg.id), size: Number(msg.document?.size || blob.size) };
+  const msgId = Number(msg.id);
+  return {
+    msgId,
+    size: Number(msg.document?.size || blob.size),
+    chat: vault ? 'vault' : 'me',
+    fileId: vault ? `v:${msgId}` : String(msgId),
+    chatId: vault ? Number((vault as any).id) : undefined,
+  };
 }
 
-export async function directDownload(creds: ApiCreds, sessionString: string, msgId: number, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean, policy?: string): Promise<{ status: string; name: string }> {
+export async function directDownload(creds: ApiCreds, sessionString: string, ref: string | number, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean, policy?: string): Promise<{ status: string; name: string }> {
   const client = await sessionClient(creds, sessionString);
-  const msgs: any = await client.getMessages('me', { ids: [msgId] });
+  const { msgId, where } = parseRef(ref);
+  const entity = where === 'vault' ? await ensureVault(client, sessionString) : 'me';
+  if (!entity) throw new Error('TeleCove Vault পাওয়া যায়নি — আবার লগইন বা ইনডেক্স রিফ্রেশ করুন');
+  const msgs: any = await client.getMessages(entity, { ids: [msgId] });
   const msg = msgs?.[0];
   if (!msg?.media) throw new Error('মেসেজে ফাইল নেই');
   const buf: any = await client.downloadMedia(msg, {
@@ -113,19 +206,46 @@ export async function directDownload(creds: ApiCreds, sessionString: string, msg
   return saveRestoredBlob(name, blob, policy || 'overwrite');
 }
 
-export async function directDelete(creds: ApiCreds, sessionString: string, msgIds: number[]): Promise<void> {
+export async function directDelete(creds: ApiCreds, sessionString: string, refs: (string | number)[]): Promise<void> {
   const client = await sessionClient(creds, sessionString);
-  await client.deleteMessages('me', msgIds, { revoke: true });
+  const groups: Record<'vault' | 'me', number[]> = { vault: [], me: [] };
+  for (const r of refs) {
+    const { msgId, where } = parseRef(r);
+    if (Number.isFinite(msgId)) groups[where].push(msgId);
+  }
+  for (const where of ['vault', 'me'] as const) {
+    if (!groups[where].length) continue;
+    const entity = where === 'vault' ? await ensureVault(client, sessionString) : 'me';
+    if (!entity) continue;
+    await client.deleteMessages(entity, groups[where], { revoke: true });
+  }
 }
 
-export async function directList(creds: ApiCreds, sessionString: string, limit = 100): Promise<{ msgId: number; name: string; size: number; date: number }[]> {
+export async function directList(creds: ApiCreds, sessionString: string, limit = 100): Promise<{ msgId: number; name: string; size: number; date: number; fileId: string; chat: 'vault' | 'me'; chatId?: number }[]> {
   const client = await sessionClient(creds, sessionString);
-  const msgs: any = await client.getMessages('me', { limit });
-  const out: { msgId: number; name: string; size: number; date: number }[] = [];
-  for (const m of msgs) {
-    if (!m.document && !m.photo && !m.video && !m.audio) continue;
-    const nameAttr = (m.document?.attributes || []).find((a: any) => a.className === 'DocumentAttributeFilename');
-    out.push({ msgId: Number(m.id), name: nameAttr?.fileName || `telegram-${m.id}`, size: Number(m.document?.size || 0), date: Number(m.date) * 1000 });
+  const vault = await ensureVault(client, sessionString);
+  const sources: ['vault' | 'me', any][] = [];
+  if (vault) sources.push(['vault', vault]);
+  sources.push(['me', 'me']);
+
+  const out: { msgId: number; name: string; size: number; date: number; fileId: string; chat: 'vault' | 'me'; chatId?: number }[] = [];
+  for (const [chat, entity] of sources) {
+    const msgs: any = await client.getMessages(entity, { limit });
+    for (const m of msgs) {
+      if (!m.document && !m.photo && !m.video && !m.audio) continue;
+      const nameAttr = (m.document?.attributes || []).find((a: any) => a.className === 'DocumentAttributeFilename');
+      const msgId = Number(m.id);
+      out.push({
+        msgId,
+        name: nameAttr?.fileName || `telegram-${m.id}`,
+        size: Number(m.document?.size || 0),
+        date: Number(m.date) * 1000,
+        fileId: chat === 'vault' ? `v:${msgId}` : String(msgId),
+        chat,
+        chatId: chat === 'vault' ? Number((entity as any).id) : undefined,
+      });
+    }
   }
-  return out;
+  out.sort((a, b) => b.date - a.date);
+  return out.slice(0, limit);
 }

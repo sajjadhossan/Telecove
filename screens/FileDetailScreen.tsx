@@ -93,7 +93,7 @@ export default function FileDetailScreen({ navigation, route }: any) {
   const meta = CATEGORIES[file.category];
 
   const copyLink = async () => {
-    await Clipboard.setStringAsync(messageLink(state.session?.chatId || 0, file.msgId));
+    await Clipboard.setStringAsync(messageLink(state.session?.chatId || 0, file.msgId, file.chatId));
     dispatch({ type: 'TOAST', text: 'টেলিগ্রাম মেসেজ লিংক কপি হয়েছে', kind: 'success' });
   };
 

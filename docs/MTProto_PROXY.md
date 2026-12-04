@@ -46,10 +46,19 @@ EXPO_PUBLIC_MT_PROXY_URL=http://192.168.1.10:8082 EXPO_PUBLIC_MT_PROXY_TOKEN=cha
 | `POST /auth/sendCode` | `auth.sendCode` — আসল টেলিগ্রাম কোড |
 | `POST /auth/signIn` | `auth.signIn`; 2FA হলে `{passwordNeeded, tempId}` |
 | `POST /auth/password` | `auth.checkPassword` (signInWithPassword) |
-| `POST /file/upload?sessionId&name` | Saved Messages-এ sendFile; SSE-তে আসল প্রগ্রেস |
-| `GET /file/download?sessionId&msgId` | downloadMedia → স্ট্রিম |
-| `POST /file/delete` | deleteMessages (revoke) |
-| `GET /file/list?sessionId&limit` | Saved Messages ফাইল তালিকা |
+| `POST /file/upload?sessionId&name` | Vault চ্যানেলে sendFile (না থাকলে Saved Messages); SSE-তে আসল প্রগ্রেস |
+| `GET /file/download?sessionId&fileId` | `fileId` = `123` (Saved Messages) বা `v:123` (Vault) |
+| `POST /file/delete` | `{ fileIds: ["v:123", "456"] }` — deleteMessages (revoke) |
+| `GET /file/list?sessionId&limit` | Vault + Saved Messages ফাইল তালিকা (`fileId`, `chat` সহ) |
+
+## ব্যক্তিগত Vault চ্যানেল
+
+লগইনের পর প্রথম ক্লাউড অপারেশনে প্রক্সি নিজে থেকেই **`TeleCove Vault`** নামে একটি private megagroup তৈরি করে (অথবা আগেরটা খুঁজে নেয়)। নতুন ফাইল ওখানে যায়; তালিকা/ডাউনলোড/ডিলিট `v:<msgId>` রেফারেন্স দিয়ে চলে।
+
+- পুরনো ফাইল Saved Messages-এ (`<msgId>`) থাকলে সেগুলো আগের মতোই পড়া/ডিলিট হয়
+- চ্যানেল তৈরি ব্যর্থ হলে (FloodWait/লিমিট) ১০ মিনিট backoff এবং **Saved Messages-এ ফলব্যাক** — কোনো কাজ আটকে যায় না
+- বন্ধ করতে: `TELECOVE_VAULT=off` (ডিফল্ট `auto`)
+- মনে রাখবেন: Telegram-এ group/channel cloud-based — "secret" নয়; Telegram সার্ভার ডেটা পড়তে পারে। Secret chat শুধু 1:1-এ হয়
 
 ## সেশন ও নিরাপত্তা
 
