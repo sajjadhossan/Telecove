@@ -63,6 +63,38 @@ Saved Messages-এ সরাসরি ইউজার-অ্যাকাউন�
 
 বিস্তারিত: [`MTProto_PROXY.md`](MTProto_PROXY.md)
 
+## ক্রেডেনশিয়াল একবার সেটআপ (এনক্রিপ্টেড)
+
+কোড বা রেপোতে কোনো `api_hash`/বট টোকেন রাখা হয় না। অ্যাপে **একবার** দিলে OS-এর এনক্রিপ্টেড স্টোরে সেভ হয় এবং পরেরবার নিজে থেকেই ব্যবহৃত/পূরণ হয়।
+
+| মান | কোথা থেকে | কোথায় সেভ হয় | পরেরবার |
+|---|---|---|---|
+| `api_id` + `api_hash` | [my.telegram.org](https://my.telegram.org) → API development tools | `lib/apiCreds.ts` → SecureStore | ফোন-লগইনে অটো-ফিল |
+| বট টোকেন (লগইন) | @BotFather → `/newbot` | session secret (`lib/sessionSecrets.ts`) → SecureStore | লগইন করা থাকলে অটো-ব্যবহৃত |
+| স্টোরেজ বট | @BotFather → `/newbot` | `lib/botConfig.ts` → SecureStore | সেটিংসে সেভ অবস্থায় থাকে |
+
+### ধাপ
+
+**ফোন নম্বর (MTProto):**
+1. লগইন → **📱 ফোন নম্বর**
+2. `API ID` ও `API hash` দিন (একবার)
+3. ফোন → কোড → 2FA → লগইন
+4. পরে Settings-এ “সেভ আছে — সেটআপ লাগবে না” দেখাবে
+
+**বট টোকেন:**
+1. লগইন → **🤖 বট টোকেন** → টোকেন → Telegram-এ Start
+2. চাইলে লগইনের পর **সেটিংস → স্টোরেজ বট (একবার সেটআপ)**-এ স্টোরেজ বট দিন
+
+### এনক্রিপশন ও স্থায়িত্ব
+
+- নেটিভে `expo-secure-store`: Android Keystore / iOS Keychain, `WHEN_UNLOCKED_THIS_DEVICE_ONLY` — অন্য ডিভাইসে backup/transfer হয় না
+- Android Auto Backup থেকে SecureStore ডিফল্টেই বাদ থাকে
+- অ্যাপ বন্ধ/রিস্টার্ট/আপডেটে ✅ থাকে; Android uninstall/clear-data-তে ❌ মুছে যায়
+- ইচ্ছাকৃত **লগআউটে** `api_id`/`api_hash` থাকে, কিন্তু বট টোকেন ও MTProto session মুছে যায় (নিরাপত্তার জন্য)
+- ভুলে যাওয়া/বদলাতে: Settings → “API আইডি/হ্যাশ” বা “স্টোরেজ বট” থেকে মুছে আবার দিন
+
+> ওয়েবে SecureStore নেই — ব্রাউজার স্টোরেজে থাকে (OS-এনক্রিপ্টেড নয়)। পাবলিক কম্পিউটারে লগইন করবেন না। APK-তে hardcode করা টোকেন যে কেউ বের করতে পারে, তাই সেটা করা হয় না।
+
 ## নিরাপত্তা নোট
 
 - বট টোকেন = চাবি; নেটিভে SecureStore-এ এনক্রিপ্টেড, ওয়েবে ব্রাউজার স্টোরেজে — কোনো থার্ড-পার্টিতে যায় না
