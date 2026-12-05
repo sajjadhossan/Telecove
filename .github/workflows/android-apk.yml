@@ -78,6 +78,21 @@ jobs:
             --assets-dest android/app/src/main/res
           ls -lh android/app/src/main/assets/index.android.bundle
 
+      # অস্থায়ী ডায়াগনস্টিক: Gradle configuration-এ Expo-র node কমান্ড কেন fail করে তা দেখা
+      - name: Diagnose expo autolinking (non-fatal)
+        continue-on-error: true
+        run: |
+          echo "workspace=$GITHUB_WORKSPACE node=$(node -v) cwd=$PWD"
+          cd android
+          echo "--- resolveAppEntry ---"
+          node -e "console.log(require('expo/scripts/resolveAppEntry')('$PWD/..','android','absolute'))" || echo "resolveAppEntry rc=$?"
+          echo "--- mirror-kotlin-inline-modules ---"
+          node --no-warnings --eval "require('expo/bin/autolinking')" expo-modules-autolinking \
+            mirror-kotlin-inline-modules \
+            --kotlin-files-mirror-directory "$PWD/app/src/main/java/inline/modules/" \
+            --inline-modules-list-directory "$PWD/app/build/inline/modules" \
+            --watched-directories-serialized "[]" || echo "mirror rc=$?"
+
       # ব্যর্থ হলে নিজে নিজেই একবার আবার চেষ্টা (নেটওয়ার্ক/ডিপেন্ডেন্সি গ্লিচে পুরো রান নষ্ট না হয়)
       - name: Build APK (Gradle)
         run: |
@@ -87,6 +102,7 @@ jobs:
           for attempt in 1 2; do
             echo "=== Gradle attempt $attempt start: $(date -u +%H:%M:%SZ) ==="
             ./gradlew assembleRelease --no-daemon --console=plain --build-cache \
+              --stacktrace --info \
               -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
               -x lintVitalRelease
             rc=$?
