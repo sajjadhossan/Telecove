@@ -79,6 +79,10 @@ jobs:
           grep -E 'jvmargs|Architectures|caching|workers|parallel' android/gradle.properties
 
       - name: Prebuild JS bundle (embedded, standalone)
+        env:
+          # GitHub repo secrets → APK-তে bake হয় (ফোন লগইন/ভল্ট প্রক্সি)
+          EXPO_PUBLIC_MT_PROXY_URL: ${{ secrets.MT_PROXY_URL }}
+          EXPO_PUBLIC_MT_PROXY_TOKEN: ${{ secrets.MT_PROXY_TOKEN }}
         run: |
           mkdir -p android/app/src/main/assets
           npx expo export:embed --platform android --dev false \
@@ -86,6 +90,7 @@ jobs:
             --bundle-output android/app/src/main/assets/index.android.bundle \
             --assets-dest android/app/src/main/res
           ls -lh android/app/src/main/assets/index.android.bundle
+          if [ -n "$EXPO_PUBLIC_MT_PROXY_URL" ]; then echo "PROXY_BAKED=yes"; else echo "PROXY_BAKED=no"; fi
 
       # gradle.properties ঠিকভাবে merge হয়েছে কিনা যাচাই (expo inline-modules property নষ্ট হলে Gradle config fail করে)
       - name: Verify generated gradle.properties

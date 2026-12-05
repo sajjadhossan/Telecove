@@ -1,0 +1,16 @@
+{
+  "name": "telecove-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TeleCove MTProto proxy (phone login + vault) for the TeleCove Android app",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node proxy.mjs"
+  },
+  "dependencies": {
+    "telegram": "2.26.22"
+  }
+}

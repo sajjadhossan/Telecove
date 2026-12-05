@@ -1,0 +1,34 @@
+# Render Blueprint — এক ক্লিকে TeleCove MTProto proxy (ফ্রি প্ল্যান, কার্ড লাগে না)
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: telecove-proxy
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node proxy.mjs
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      # অ্যাপের সব অ্যাপ/ফোন এই দুইটা ছাড়া Telegram-এ ঢুকতে পারে না
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      # Render নিজেই র‍্যান্ডম সিক্রেট বানিয়ে দেবে — অ্যাপে একই টোকেন বসাতে হবে
+      - key: PROXY_TOKEN
+        generateValue: true
+      - key: SESSIONS_ENCRYPTION_KEY
+        generateValue: true
+      # ফ্রি প্ল্যানে ডিস্ক ephemeral — /tmp-এ রাখা নিরাপদ
+      - key: SESSIONS_FILE
+        value: /tmp/telecove-sessions.json
+      # HOST=0.0.0.0 না দিলে সার্ভিস বাইরে থেকে reachable হয় না
+      - key: HOST
+        value: 0.0.0.0
+      - key: TELECOVE_VAULT
+        value: auto
+      - key: MAX_UPLOAD_MB
+        value: "2000"

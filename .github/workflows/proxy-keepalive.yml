@@ -1,0 +1,30 @@
+name: Proxy keepalive
+
+# Render ফ্রি সার্ভিস ১৫ মিনিট নিষ্ক্রিয় থাকলে ঘুমিয়ে পড়ে (~১ মিনিটে জাগে)।
+# প্রতি ১০ মিনিটে /health পিং করে সার্ভিস জাগিয়ে রাখা হয়।
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping proxy health endpoint
+        env:
+          PROXY_URL: ${{ secrets.MT_PROXY_URL }}
+        run: |
+          if [ -z "$PROXY_URL" ]; then
+            echo "MT_PROXY_URL secret সেট করা নেই — পিং বাদ।"
+            exit 0
+          fi
+          URL="${PROXY_URL%/}/health"
+          echo "Ping $URL"
+          for i in 1 2 3; do
+            if curl -fsS --max-time 90 "$URL"; then
+              echo; echo "OK"; exit 0
+            fi
+            echo "attempt $i failed; sleeping 20s (cold start)"; sleep 20
+          done
+          echo "proxy unreachable"; exit 1
