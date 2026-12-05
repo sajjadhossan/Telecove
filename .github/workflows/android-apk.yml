@@ -16,6 +16,10 @@ on:
         type: choice
         options: [all, arm64]
         default: all
+      shrink:
+        description: 'Compress native libs inside APK (smaller download)'
+        type: boolean
+        default: true
 
 jobs:
   quality:
@@ -77,6 +81,28 @@ jobs:
           grep -q '^org.gradle.workers.max=' android/gradle.properties || printf '\norg.gradle.workers.max=4\n' >> android/gradle.properties
           echo '--- gradle.properties (trimmed) ---'
           grep -E 'jvmargs|Architectures|caching|workers|parallel' android/gradle.properties
+
+      # APK-র ভেতরে .so লাইব্রেরি কমপ্রেস (ডাউনলোড ছোট হয়; ইনস্টলে আনকমপ্রেস হয়ে বসে)
+      - name: Shrink APK (compress native libs)
+        if: inputs.shrink != false
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/build.gradle'
+          s = open(p).read()
+          if 'useLegacyPackaging' not in s:
+              block = """
+          android {
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                  }
+              }
+          }
+          """
+              s = s.rstrip() + "\n" + block
+          open(p, 'w').write(s)
+          print('patched build.gradle: useLegacyPackaging')
+          PY
 
       - name: Prebuild JS bundle (embedded, standalone)
         env:
