@@ -5,6 +5,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { DARK } from '../lib/theme';
 import { DEFAULT_API_BASE, TgError, getMe, getUpdates } from '../lib/telegram';
 import { setBotConfig, clearBotConfig } from '../lib/botConfig';
+import { BAKED_BOT_API_BASE, BAKED_BOT_TOKEN } from '../lib/buildConfig';
+import { friendlyTgError } from '../lib/tgErrors';
 import { useApp } from '../state/AppContext';
 import { GhostButton, IconBtn, PrimaryButton } from '../components/ui';
 
@@ -15,8 +17,8 @@ export default function BotSetupScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { state, dispatch } = useApp();
   const payload = route.params?.payload || null;
-  const [token, setToken] = useState(state.botConfig?.token || '');
-  const [apiBase, setApiBase] = useState(state.botConfig?.apiBase || DEFAULT_API_BASE);
+  const [token, setToken] = useState(state.botConfig?.token || BAKED_BOT_TOKEN);
+  const [apiBase, setApiBase] = useState(state.botConfig?.apiBase || BAKED_BOT_API_BASE || DEFAULT_API_BASE);
   const [botName, setBotName] = useState(state.botConfig?.botUsername || '');
   const [phase, setPhase] = useState<'token' | 'chat'>(state.botConfig ? 'chat' : 'token');
   const [chatId, setChatId] = useState(state.botConfig ? String(state.botConfig.chatId) : '');
@@ -25,7 +27,10 @@ export default function BotSetupScreen({ navigation, route }: any) {
   const [polling, setPolling] = useState(false);
   const alive = useRef(true);
   const offset = useRef<number | undefined>(undefined);
-  const cfgRef = useRef({ token: state.botConfig?.token || '', apiBase: state.botConfig?.apiBase || DEFAULT_API_BASE });
+  const cfgRef = useRef({
+    token: state.botConfig?.token || BAKED_BOT_TOKEN,
+    apiBase: state.botConfig?.apiBase || BAKED_BOT_API_BASE || DEFAULT_API_BASE,
+  });
 
   useEffect(() => {
     alive.current = true;
@@ -56,11 +61,22 @@ export default function BotSetupScreen({ navigation, route }: any) {
       setPolling(true);
       poll(cfg);
     } catch (e: any) {
-      setError(e?.message || 'টেলিগ্রাম সার্ভারে পৌঁছানো যায়নি');
+      setError(friendlyTgError(e, 'টেলিগ্রাম সার্ভারে পৌঁছানো যায়নি'));
     } finally {
       setBusy(false);
     }
   };
+
+  // বিল্ডে বেক করা বট টোকেন থাকলে প্রথম লগইনে নিজে থেকেই যাচাই করে নিই
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (autoTried.current) return;
+    if (!payload || payload.mode !== 'bot' || state.botConfig) return;
+    if (!BAKED_BOT_TOKEN) return;
+    autoTried.current = true;
+    void verify();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const poll = async (cfg: { token: string; apiBase: string }) => {
     while (alive.current) {

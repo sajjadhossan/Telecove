@@ -7,12 +7,14 @@ import { DEFAULT_API_BASE, TgError, getMe, getUpdates } from '../lib/telegram';
 import { directSendCode, directSignIn, directPassword } from '../lib/mtprotoDirect';
 import { mtHealth, mtPassword, mtSendCode, mtSignIn } from '../lib/mtproto';
 import { getApiCreds, setApiCreds } from '../lib/apiCreds';
+import { BAKED_API_HASH, BAKED_API_ID, BAKED_BOT_API_BASE, BAKED_BOT_TOKEN, HAS_BAKED_CREDS } from '../lib/buildConfig';
+import { friendlyTgError } from '../lib/tgErrors';
 import { CodeBlock, GhostButton, IconBtn, PrimaryButton, SegmentedControl } from '../components/ui';
 
 const c = DARK;
 
-// ঐচ্ছিক: `EXPO_PUBLIC_MT_PROXY_URL` সেট থাকলে ফোন-লগইন Node+GramJS প্রক্সি
-// দিয়ে চলবে (নেটিভেও কাজ করে)। না থাকলে ওয়েবে সরাসরি GramJS MTProto।
+// ঐচ্ছিক ফলব্যাক: `EXPO_PUBLIC_MT_PROXY_URL` সেট থাকলে ফোন-লগইন Node প্রক্সি দিয়ে চলবে।
+// না থাকলে (ডিফল্ট) অ্যাপের ভেতরেই GramJS + WebSocket MTProto ব্যবহার হয়।
 const MT_PROXY = (process.env.EXPO_PUBLIC_MT_PROXY_URL || '').trim().replace(/\/$/, '');
 
 interface BotInfo {
@@ -27,18 +29,18 @@ export default function ConnectScreen({ navigation }: any) {
   const [mode, setMode] = useState<'bot' | 'phone'>('phone');
   // bot mode
   const [phase, setPhase] = useState<'token' | 'link'>('token');
-  const [token, setToken] = useState('');
-  const [apiBase, setApiBase] = useState(DEFAULT_API_BASE);
+  const [token, setToken] = useState(BAKED_BOT_TOKEN);
+  const [apiBase, setApiBase] = useState(BAKED_BOT_API_BASE || DEFAULT_API_BASE);
   const [advanced, setAdvanced] = useState(false);
   const [bot, setBot] = useState<BotInfo | null>(null);
   const [polling, setPolling] = useState(false);
   const [manualChat, setManualChat] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
-  // phone (MTProto) mode
-  const [apiIdStr, setApiIdStr] = useState('');
-  const [apiHashStr, setApiHashStr] = useState('');
-  const [credsSaved, setCredsSaved] = useState(false);
-  const [showCreds, setShowCreds] = useState(true);
+  // phone (MTProto) mode — বিল্ডে বেক করা থাকলে আগেই ভরা থাকে
+  const [apiIdStr, setApiIdStr] = useState(BAKED_API_ID ? String(BAKED_API_ID) : '');
+  const [apiHashStr, setApiHashStr] = useState(BAKED_API_HASH);
+  const [credsSaved, setCredsSaved] = useState(HAS_BAKED_CREDS);
+  const [showCreds, setShowCreds] = useState(!HAS_BAKED_CREDS);
   const [phone, setPhone] = useState('');
   const [pPhase, setPPhase] = useState<'phone' | 'code' | 'password'>('phone');
   const [code, setCode] = useState('');
@@ -55,6 +57,9 @@ export default function ConnectScreen({ navigation }: any) {
         setApiHashStr(cr.apiHash);
         setCredsSaved(true);
         setShowCreds(false);
+      } else if (HAS_BAKED_CREDS) {
+        // বিল্ডে দেওয়া creds একবার SecureStore-এ বসিয়ে রাখি — Settings-এ "সেভ আছে" দেখাবে
+        void setApiCreds({ apiId: BAKED_API_ID, apiHash: BAKED_API_HASH }).catch(() => {});
       }
     });
   }, []);
@@ -98,7 +103,7 @@ export default function ConnectScreen({ navigation }: any) {
       }
       poll(cfg);
     } catch (e: any) {
-      setError(e?.message || 'টেলিগ্রাম সার্ভারে পৌঁছানো যায়নি');
+      setError(friendlyTgError(e, 'টেলিগ্রাম সার্ভারে পৌঁছানো যায়নি'));
     } finally {
       setBusy(false);
     }
@@ -152,7 +157,7 @@ export default function ConnectScreen({ navigation }: any) {
       if (!json.ok) throw new TgError(json.description || 'চ্যাট পাওয়া যায়নি', json.error_code || 400);
       finishBot({ id: json.result.id, first_name: json.result.first_name || 'টেলিগ্রাম ইউজার', last_name: json.result.last_name, username: json.result.username }, json.result.id, cfg);
     } catch (e: any) {
-      setError(e?.message || 'চ্যাট যাচাই ব্যর্থ');
+      setError(friendlyTgError(e, 'চ্যাট যাচাই ব্যর্থ'));
     } finally {
       setBusy(false);
     }
@@ -207,7 +212,7 @@ export default function ConnectScreen({ navigation }: any) {
       setCode('');
       setPPhase('code');
     } catch (e: any) {
-      setError(e?.message || 'কোড পাঠানো যায়নি');
+      setError(friendlyTgError(e, 'কোড পাঠানো যায়নি'));
     } finally {
       setBusy(false);
     }
@@ -237,7 +242,7 @@ export default function ConnectScreen({ navigation }: any) {
         }
       }
     } catch (e: any) {
-      setError(e?.message || 'কোড যাচাই ব্যর্থ');
+      setError(friendlyTgError(e, 'কোড যাচাই ব্যর্থ'));
     } finally {
       setBusy(false);
     }
@@ -255,7 +260,7 @@ export default function ConnectScreen({ navigation }: any) {
         finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
       }
     } catch (e: any) {
-      setError(e?.message || 'পাসওয়ার্ড যাচাই ব্যর্থ');
+      setError(friendlyTgError(e, 'পাসওয়ার্ড যাচাই ব্যর্থ'));
     } finally {
       setBusy(false);
     }
@@ -376,7 +381,7 @@ export default function ConnectScreen({ navigation }: any) {
               </Text>
               <Text style={{ color: c.sub, fontSize: 13, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
                 {pPhase === 'phone'
-                  ? 'আসল MTProto লগইন — কোড যাবে আপনার টেলিগ্রাম অ্যাপে/SMS-এ। Node+GramJS প্রক্সি চালু থাকতে হবে।'
+                  ? 'আসল MTProto লগইন — কোড যাবে আপনার টেলিগ্রাম অ্যাপে/SMS-এ। কোনো সার্ভার/প্রক্সি লাগে না।'
                   : pPhase === 'code'
                     ? `+${phone.replace(/^\+/, '')} নম্বরে টেলিগ্রাম থেকে কোড পাঠানো হয়েছে`
                     : 'অ্যাকাউন্টে 2FA চালু আছে — ক্লাউড পাসওয়ার্ডটি দিন'}
@@ -425,20 +430,25 @@ export default function ConnectScreen({ navigation }: any) {
               />
             )}
             {pPhase === 'password' && (
-              <TextInput
-                value={password}
-                onChangeText={setPassword}
-                placeholder="ক্লাউড পাসওয়ার্ড (2FA)"
-                placeholderTextColor={c.sub + '90'}
-                secureTextEntry
-                returnKeyType="done"
-                autoFocus
-                style={inputStyle}
-              />
+              <>
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="ক্লাউড পাসওয়ার্ড (2FA)"
+                  placeholderTextColor={c.sub + '90'}
+                  secureTextEntry
+                  returnKeyType="done"
+                  autoFocus
+                  style={inputStyle}
+                />
+                <Text style={{ color: c.sub, fontSize: 11, marginTop: 8, lineHeight: 16 }}>
+                  যাচাইে ৫-১০ সেকেন্ড লাগতে পারে (ফোনেই PBKDF2 চলে) — স্ক্রিন আটকে গেছে ভেবে বন্ধ করবেন না।
+                </Text>
+              </>
             )}
             {errorBox}
             <PrimaryButton
-              label={busy ? 'টেলিগ্রামে যাচাই হচ্ছে…' : pPhase === 'phone' ? 'কোড পাঠান' : pPhase === 'code' ? 'কোড যাচাই করুন' : 'লগইন সম্পন্ন করুন'}
+              label={busy ? (pPhase === 'password' ? 'পাসওয়ার্ড যাচাই হচ্ছে… (একটু অপেক্ষা করুন)' : 'টেলিগ্রামে যাচাই হচ্ছে…') : pPhase === 'phone' ? 'কোড পাঠান' : pPhase === 'code' ? 'কোড যাচাই করুন' : 'লগইন সম্পন্ন করুন'}
               icon={pPhase === 'password' ? 'lock-closed' : 'paper-plane'}
               disabled={busy || (pPhase === 'phone' ? phone.trim().length < 8 : pPhase === 'code' ? code.length < 5 : !password)}
               onPress={pPhase === 'phone' ? sendCode : pPhase === 'code' ? signIn : submitPassword}
@@ -448,7 +458,7 @@ export default function ConnectScreen({ navigation }: any) {
               <GhostButton label="আবার কোড পাঠান" small onPress={() => { setPPhase('phone'); setError(''); }} style={{ marginTop: 10 }} />
             )}
             <Text style={{ color: c.sub, fontSize: 11.5, textAlign: 'center', marginTop: 12, lineHeight: 17 }}>
-              MTProto পথে ফাইল জমা হয় আপনার Saved Messages-এ{'\n'}(২ GB/ফাইল, আনলিমিটেড স্টোরেজ) — প্রক্সি শুধু আপনার নিজের মেশিনে চলে
+              MTProto পথে ফাইল জমা হয় আপনার Saved Messages-এ{'\n'}(২ GB/ফাইল, আনলিমিটেড স্টোরেজ) — সবই অ্যাপের ভেতরেই চলে
             </Text>
           </>
         )}

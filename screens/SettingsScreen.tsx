@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import Constants from 'expo-constants';
 import { useApp, useStats, useTheme } from '../state/AppContext';
 import { formatBytes, formatDate } from '../lib/format';
 import { TELEGRAM_LIMITS } from '../lib/telegram';
@@ -197,6 +198,14 @@ export default function SettingsScreen({ navigation }: any) {
             onPress={() => navigation.navigate('BotSetupManage', {})}
             right={<Ionicons name="chevron-forward" size={17} color={c.sub} />}
           />
+          <SettingRow
+            icon="qr-code"
+            iconBg={c.accent2}
+            label="নতুন ডিভাইসে লগইন (QR/কোড)"
+            sub="এই সেশন অন্য ফোনে হস্তান্তর — ওখানে Telegram কোড/2FA লাগবে না"
+            onPress={() => navigation.navigate('SessionTransfer')}
+            right={<Ionicons name="chevron-forward" size={17} color={c.sub} />}
+          />
           <SettingRow icon="cloud" iconBg={c.success} label="ক্লাউড স্টোরেজ" sub={`${TELEGRAM_LIMITS.storage} • ব্যবহৃত ${formatBytes(stats.cloudSize)} (${stats.cloudCount} ফাইল)`} right={<Chip label={`${TELEGRAM_LIMITS.botUploadMax}/আপলোড`} color={c.accent} />} />
           <SettingRow icon="swap-horizontal" iconBg={c.warning} label="নতুন বট সংযুক্ত করুন" sub="বর্তমান সেশন বদলে অন্য টোকেন দিয়ে লগইন" last onPress={() => setConfirmReconnect(true)} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
         </Card>
@@ -363,7 +372,7 @@ export default function SettingsScreen({ navigation }: any) {
         <SectionTitle title="ডেভেলপার" style={{ marginTop: 20 }} />
         <Card pad={false} style={{ paddingHorizontal: 16 }}>
           <SettingRow icon="logo-github" iconBg={c.text} label="GitHub ও ইঞ্জিন গাইড" sub="রিপো আপলোড + Local Bot API Server সেটআপ" onPress={() => navigation.navigate('DevGuide')} right={<Ionicons name="chevron-forward" size={17} color={c.sub} />} />
-          <SettingRow icon="information-circle" iconBg={c.sub} label="ভার্সন" sub="টেলিকোভ (TeleCove) 2.0.0 • Expo SDK 57 • রিয়েল Bot API ইঞ্জিন" last right={<Chip label="রিয়েল" color={c.success} />} />
+          <SettingRow icon="information-circle" iconBg={c.sub} label="ভার্সন" sub={`টেলিকোভ (TeleCove) ${Constants.expoConfig?.version || '1.0.0'} • Expo SDK 57 • রিয়েল Bot API ইঞ্জিন`} last right={<Chip label="রিয়েল" color={c.success} />} />
         </Card>
 
         {/* সম্পর্কে */}

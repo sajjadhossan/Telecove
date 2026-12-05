@@ -167,6 +167,14 @@ async function sessionClient(creds: ApiCreds, sessionString: string): Promise<Te
   return connected(c);
 }
 
+/** অন্য ডিভাইস থেকে আনা সেশন বৈধ কিনা যাচাই (getMe) — ট্রান্সফার ইমপোর্টে ব্যবহৃত */
+export async function directVerifySession(creds: ApiCreds, sessionString: string): Promise<DirectUser> {
+  const client = await sessionClient(creds, sessionString);
+  const me: any = await client.getMe();
+  if (!me?.id) throw new Error('সেশনটি বৈধ নয় — আবার লগইন করুন');
+  return { id: Number(me.id), firstName: me.firstName || '', lastName: me.lastName || '', username: me.username || '' };
+}
+
 export async function directUpload(creds: ApiCreds, sessionString: string, blob: Blob, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean): Promise<{ msgId: number; size: number; chat: 'vault' | 'me'; fileId: string; chatId?: number }> {
   const client = await sessionClient(creds, sessionString);
   const vault = await ensureVault(client, sessionString);
