@@ -62,10 +62,10 @@ jobs:
       # শুধু ফোনের ABI (arm64 + arm32) — emulator-এর x86/x86_64 বাদ, C++ কম্পাইল ~অর্ধেক
       - name: Tune Gradle for speed
         run: |
-          sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m|' android/gradle.properties
+          sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=2048m|' android/gradle.properties
           sed -i 's|^reactNativeArchitectures=.*|reactNativeArchitectures=arm64-v8a,armeabi-v7a|' android/gradle.properties
-          grep -q '^org.gradle.caching=' android/gradle.properties || echo 'org.gradle.caching=true' >> android/gradle.properties
-          grep -q '^org.gradle.workers.max=' android/gradle.properties || echo 'org.gradle.workers.max=4' >> android/gradle.properties
+          grep -q '^org.gradle.caching=' android/gradle.properties || printf '\norg.gradle.caching=true\n' >> android/gradle.properties
+          grep -q '^org.gradle.workers.max=' android/gradle.properties || printf '\norg.gradle.workers.max=4\n' >> android/gradle.properties
           echo '--- gradle.properties (trimmed) ---'
           grep -E 'jvmargs|Architectures|caching|workers|parallel' android/gradle.properties
 
@@ -78,20 +78,18 @@ jobs:
             --assets-dest android/app/src/main/res
           ls -lh android/app/src/main/assets/index.android.bundle
 
-      # অস্থায়ী ডায়াগনস্টিক: Gradle configuration-এ Expo-র node কমান্ড কেন fail করে তা দেখা
-      - name: Diagnose expo autolinking (non-fatal)
-        continue-on-error: true
+      # gradle.properties ঠিকভাবে merge হয়েছে কিনা যাচাই (expo inline-modules property নষ্ট হলে Gradle config fail করে)
+      - name: Verify generated gradle.properties
         run: |
-          echo "workspace=$GITHUB_WORKSPACE node=$(node -v) cwd=$PWD"
+          echo "--- gradle.properties (key lines) ---"
+          grep -E 'jvmargs|Architectures|caching|workers|parallel|inlineModules' android/gradle.properties
+          echo "--- expo autolinking mirror check ---"
           cd android
-          echo "--- resolveAppEntry ---"
-          node -e "console.log(require('expo/scripts/resolveAppEntry')('$PWD/..','android','absolute'))" || echo "resolveAppEntry rc=$?"
-          echo "--- mirror-kotlin-inline-modules ---"
           node --no-warnings --eval "require('expo/bin/autolinking')" expo-modules-autolinking \
             mirror-kotlin-inline-modules \
             --kotlin-files-mirror-directory "$PWD/app/src/main/java/inline/modules/" \
             --inline-modules-list-directory "$PWD/app/build/inline/modules" \
-            --watched-directories-serialized "[]" || echo "mirror rc=$?"
+            --watched-directories-serialized "[]"
 
       # ব্যর্থ হলে নিজে নিজেই একবার আবার চেষ্টা (নেটওয়ার্ক/ডিপেন্ডেন্সি গ্লিচে পুরো রান নষ্ট না হয়)
       - name: Build APK (Gradle)
@@ -102,7 +100,6 @@ jobs:
           for attempt in 1 2; do
             echo "=== Gradle attempt $attempt start: $(date -u +%H:%M:%SZ) ==="
             ./gradlew assembleRelease --no-daemon --console=plain --build-cache \
-              --stacktrace --info \
               -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
               -x lintVitalRelease
             rc=$?
