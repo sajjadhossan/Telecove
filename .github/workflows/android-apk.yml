@@ -11,6 +11,11 @@ on:
         description: 'Attach built APK to GitHub Release v1.0.0'
         type: boolean
         default: true
+      abi:
+        description: 'ABI target (all = universal, arm64 = smaller APK)'
+        type: choice
+        options: [all, arm64]
+        default: all
 
 jobs:
   quality:
@@ -59,11 +64,15 @@ jobs:
           sed -i 's|// debuggableVariants = \[.*\]|debuggableVariants = ["debug", "release"]|' android/app/build.gradle
           grep -n "debuggableVariants = " android/app/build.gradle
 
-      # শুধু ফোনের ABI (arm64 + arm32) — emulator-এর x86/x86_64 বাদ, C++ কম্পাইল ~অর্ধেক
+      # শুধু ফোনের ABI — emulator-এর x86/x86_64 বাদ, C++ কম্পাইল ~অর্ধেক
       - name: Tune Gradle for speed
+        env:
+          ABI_TARGET: ${{ inputs.abi }}
         run: |
+          if [ "$ABI_TARGET" = "arm64" ]; then ABIS="arm64-v8a"; else ABIS="arm64-v8a,armeabi-v7a"; fi
+          echo "ABIS=$ABIS"
+          sed -i "s|^reactNativeArchitectures=.*|reactNativeArchitectures=$ABIS|" android/gradle.properties
           sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=2048m|' android/gradle.properties
-          sed -i 's|^reactNativeArchitectures=.*|reactNativeArchitectures=arm64-v8a,armeabi-v7a|' android/gradle.properties
           grep -q '^org.gradle.caching=' android/gradle.properties || printf '\norg.gradle.caching=true\n' >> android/gradle.properties
           grep -q '^org.gradle.workers.max=' android/gradle.properties || printf '\norg.gradle.workers.max=4\n' >> android/gradle.properties
           echo '--- gradle.properties (trimmed) ---'
@@ -100,7 +109,6 @@ jobs:
           for attempt in 1 2; do
             echo "=== Gradle attempt $attempt start: $(date -u +%H:%M:%SZ) ==="
             ./gradlew assembleRelease --no-daemon --console=plain --build-cache \
-              -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
               -x lintVitalRelease
             rc=$?
             echo "=== Gradle attempt $attempt exit=$rc at $(date -u +%H:%M:%SZ) ==="
@@ -135,20 +143,24 @@ jobs:
 
       - name: Resolve version
         id: meta
+        env:
+          ABI_TARGET: ${{ inputs.abi }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             V="${GITHUB_REF_NAME}"
           else
             V="v1.0.0"
           fi
+          if [ "$ABI_TARGET" = "arm64" ]; then SUFFIX="-arm64"; else SUFFIX=""; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
 
       - name: Rename APK for release
-        run: mv dist-apk/app-release.apk "dist-apk/TeleCove-${{ steps.meta.outputs.version }}.apk"
+        run: mv dist-apk/app-release.apk "dist-apk/TeleCove-${{ steps.meta.outputs.version }}${{ steps.meta.outputs.suffix }}.apk"
 
       - name: Attach APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.version }}
-          files: dist-apk/TeleCove-${{ steps.meta.outputs.version }}.apk
+          files: dist-apk/TeleCove-${{ steps.meta.outputs.version }}${{ steps.meta.outputs.suffix }}.apk
           generate_release_notes: true
