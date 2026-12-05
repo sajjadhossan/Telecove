@@ -44,7 +44,21 @@ jobs:
       - name: Generate Android project (Expo prebuild)
         run: npx expo prebuild --platform android --no-install
 
-      # Release APK: JS bundle ভেতরে embed হয় — ইনস্টল করে সরাসরি চলে (Metro লাগে না)
+      # Gradle-এর ভেতরের JS bundling ধাপটি CI-তে ঝুলে যায়; তাই bundle আগে আলাদা করে তৈরি করি
+      - name: Patch release bundling
+        run: |
+          sed -i 's|// debuggableVariants = \[.*\]|debuggableVariants = ["debug", "release"]|' android/app/build.gradle
+          grep -n "debuggableVariants = " android/app/build.gradle
+
+      - name: Prebuild JS bundle (embedded, standalone)
+        run: |
+          mkdir -p android/app/src/main/assets
+          npx expo export:embed --platform android --dev false \
+            --entry-file index.ts \
+            --bundle-output android/app/src/main/assets/index.android.bundle \
+            --assets-dest android/app/src/main/res
+          ls -lh android/app/src/main/assets/index.android.bundle
+
       - name: Build APK (Gradle)
         run: |
           cd android
