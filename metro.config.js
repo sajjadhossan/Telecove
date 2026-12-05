@@ -15,6 +15,16 @@ config.resolver.extraNodeModules = {
   os: require.resolve('os-browserify/browser'),
   constants: require.resolve('constants-browserify'),
   zlib: require.resolve('browserify-zlib'),
+  // GramJS-এর Node-only অংশ (TCP/net socket, localStorage) — রানটাইমে ব্যবহৃত হয় না,
+  // কিন্তু static import থাকে; তাই খালি স্টাব দিলাম
+  fs: require.resolve('./shims/empty.js'),
+  net: require.resolve('./shims/empty.js'),
+  tls: require.resolve('./shims/empty.js'),
+  http: require.resolve('./shims/empty.js'),
+  https: require.resolve('./shims/empty.js'),
+  dns: require.resolve('./shims/empty.js'),
+  child_process: require.resolve('./shims/empty.js'),
+  worker_threads: require.resolve('./shims/empty.js'),
 };
 
 module.exports = config;

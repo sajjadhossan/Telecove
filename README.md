@@ -41,8 +41,9 @@ npx expo start --web    # ব্রাউজারে
 
 - APK-টি **release build** (JS বান্ডল ভেতরে, Metro ছাড়াই চলে) — ডিবাগ কী দিয়ে signed, তাই ফোনে সরাসরি ইনস্টল করা যায় (Unknown sources / Install unknown apps অনুমতি দিতে হবে)
 - Android 7+ এ চলবে; ইনস্টল করার পর অ্যাপের নাম **TeleCove**
-- প্রথমবার চালু করে **🤖 বট টোকেন** দিয়ে লগইন করাই সবচেয়ে সহজ (ফোন-লগইন নেটিভে প্রক্সি ছাড়া চলে না)
-- **ফোন নম্বর + api_id/api_hash** দিয়ে লগইন চাইলে ছোট একটা proxy সার্ভার লাগে — ধাপে ধাপে: [`docs/DEPLOY_PROXY.md`](docs/DEPLOY_PROXY.md)
+- প্রথমবার চালু করে **🤖 বট টোকেন** দিয়ে লগইন করাই সবচেয়ে সহজ (কোনো সার্ভার লাগে না)
+- **📱 ফোন নম্বর + api_id/api_hash** দিয়েও সরাসরি লগইন করা যায় — অ্যাপের ভেতরেই MTProto (GramJS), কোনো প্রক্সি/সার্ভার লাগে না; ২ GB/ফাইল ও ব্যক্তিগত `TeleCove Vault`
+- চাইলে আলাদা proxy সার্ভারও ব্যবহার করা যায় (web/ডেস্কটপ বা বিকল্প): [`docs/DEPLOY_PROXY.md`](docs/DEPLOY_PROXY.md)
 
 > APK বিল্ড ও রিলিজ স্বয়ংক্রিয়: `.github/workflows/android-apk.yml`। `v*` ট্যাগ push করলে GitHub Release-এ APK যুক্ত হয়:
 >
