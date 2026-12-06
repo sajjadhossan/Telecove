@@ -16,8 +16,9 @@ config.resolver.extraNodeModules = {
   constants: require.resolve('constants-browserify'),
   zlib: require.resolve('browserify-zlib'),
   // GramJS-এর Node-only অংশ (TCP/net socket, localStorage) — রানটাইমে ব্যবহৃত হয় না,
-  // কিন্তু static import থাকে; তাই খালি স্টাব দিলাম
-  fs: require.resolve('./shims/empty.js'),
+  // কিন্তু static import থাকে; তাই খালি স্টাব দিলাম।
+  // fs আলাদা শিম — বড় ফাইল টুকরো টুকরো পড়তে Expo FileSystem ব্যবহার করে।
+  fs: require.resolve('./shims/fs.js'),
   net: require.resolve('./shims/empty.js'),
   tls: require.resolve('./shims/empty.js'),
   http: require.resolve('./shims/empty.js'),

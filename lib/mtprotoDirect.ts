@@ -3,6 +3,9 @@
 import { mtprotoClientParams } from './mtprotoRuntime';
 import { Api, TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/StringSession';
+import { CustomFile } from 'telegram/client/uploads';
+import { File as FsFile } from 'expo-file-system';
+import { Buffer } from 'buffer';
 import type { ApiCreds } from './apiCreds';
 import { saveRestoredBlob } from './restoreDest';
 
@@ -176,23 +179,54 @@ export async function directVerifySession(creds: ApiCreds, sessionString: string
   return { id: Number(me.id), firstName: me.firstName || '', lastName: me.lastName || '', username: me.username || '' };
 }
 
-export async function directUpload(creds: ApiCreds, sessionString: string, blob: Blob, name: string, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean): Promise<{ msgId: number; size: number; chat: 'vault' | 'me'; fileId: string; chatId?: number }> {
+export interface DirectUploadInput {
+  blob?: Blob;
+  uri?: string;
+  name: string;
+  mime: string;
+  size?: number;
+}
+
+// গ্যালারি/ডিভাইস স্ক্যানে শুধু uri থাকে — GramJS-এর জন্য CustomFile বানাই।
+// outputPath হিসেবে আসল uri দিলে GramJS নিজেই ৫১২KB-১MB টুকরোয় পড়ে আপলোড করে
+// (বড় ভিডিওতে পুরো ফাইল মেমরিতে লোড হয় না)। fs শিম দেখুন: shims/fs.js
+async function makeCustomFile(input: DirectUploadInput): Promise<CustomFile> {
+  if (input.blob) {
+    const bytes = Buffer.from(await input.blob.arrayBuffer());
+    return new CustomFile(input.name, input.blob.size, '', bytes);
+  }
+  if (input.uri) {
+    let size = input.size || 0;
+    if (!size) {
+      try {
+        size = new FsFile(input.uri).size || 0;
+      } catch {
+        size = 0;
+      }
+    }
+    return new CustomFile(input.name, size, input.uri);
+  }
+  throw new Error('ফাইল পড়া যায়নি — আবার বাছাই করুন');
+}
+
+export async function directUpload(creds: ApiCreds, sessionString: string, input: DirectUploadInput, onProgress: (sent: number, total: number) => void, shouldAbort: () => boolean): Promise<{ msgId: number; size: number; chat: 'vault' | 'me'; fileId: string; chatId?: number }> {
   const client = await sessionClient(creds, sessionString);
   const vault = await ensureVault(client, sessionString);
   const target = vault || 'me';
+  const file = await makeCustomFile(input);
   const msg: any = await client.sendFile(target, {
-    file: blob,
+    file,
     forceDocument: true,
-    attributes: [new Api.DocumentAttributeFilename({ fileName: name })],
+    attributes: [new Api.DocumentAttributeFilename({ fileName: input.name })],
     progressCallback: (...args: any[]) => {
       if (shouldAbort()) throw new Error('__aborted__');
-      onProgress(Number(args[0]), Number(args[1] ?? blob.size));
+      onProgress(Number(args[0]), Number(args[1] ?? file.size));
     },
   });
   const msgId = Number(msg.id);
   return {
     msgId,
-    size: Number(msg.document?.size || blob.size),
+    size: Number(msg.document?.size || file.size),
     chat: vault ? 'vault' : 'me',
     fileId: vault ? `v:${msgId}` : String(msgId),
     chatId: vault ? Number((vault as any).id) : undefined,

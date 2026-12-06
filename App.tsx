@@ -24,6 +24,7 @@ import SettingsScreen from './screens/SettingsScreen';
 import FileDetailScreen from './screens/FileDetailScreen';
 import DevGuideScreen from './screens/DevGuideScreen';
 import SessionTransferScreen from './screens/SessionTransferScreen';
+import DeviceFilesScreen from './screens/DeviceFilesScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -101,6 +102,7 @@ function Root() {
               <Stack.Screen name="FileDetail" component={FileDetailScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
               <Stack.Screen name="DevGuide" component={DevGuideScreen} />
               <Stack.Screen name="SessionTransfer" component={SessionTransferScreen} />
+              <Stack.Screen name="DeviceFiles" component={DeviceFilesScreen} />
             </>
           ) : (
             <>

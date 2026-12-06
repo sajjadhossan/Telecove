@@ -25,6 +25,9 @@ export interface SourceFile {
   lastModified: number;
   source: 'pick' | 'watch';
   path?: string;
+  // অ্যাপ রিস্টার্টের পরেও আপলোড করার জন্য সরাসরি ফাইল URI ও MIME সংরক্ষণ
+  uri?: string;
+  mime?: string;
 }
 
 // টেলিগ্রাম ক্লাউডে আসল আপলোড হওয়া ফাইল (মেসেজ আইডি + file_id সহ)

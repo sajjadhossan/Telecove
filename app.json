@@ -12,6 +12,11 @@
     "android": {
       "package": "com.telecove.app",
       "versionCode": 1,
+      "permissions": [
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -40,6 +45,15 @@
           "android": {
             "usesCleartextTraffic": true
           }
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "TeleCove-কে ছবি, ভিডিও ও অডিও ব্যাকআপ করতে আপনার মিডিয়া লাইব্রেরি পড়তে দিন।",
+          "savePhotosPermission": "TeleCove-কে রিস্টোর করা ছবি ও ভিডিও সেভ করতে দিন।",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo", "video", "audio"]
         }
       ]
     ]

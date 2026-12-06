@@ -204,7 +204,7 @@ function reducer(state: AppState, action: Action): AppState {
         id: uid(),
         type: action.mode === 'manual' ? 'system' : 'scan',
         title: action.mode === 'manual' ? `ম্যানুয়াল ব্যাকআপ শুরু — ${fresh.length}টি ফাইল` : `অটো-স্ক্যান: ${fresh.length}টি নতুন ফাইল পাওয়া গেছে`,
-        subtitle: action.mode === 'manual' ? 'ফাইল পিকার থেকে' : 'ওয়াচ-করা ফোল্ডার থেকে',
+        subtitle: action.mode === 'manual' ? 'ফাইল পিকার/ডিভাইস থেকে' : 'ওয়াচ-করা ফোল্ডার থেকে',
         at: Date.now(),
       };
       return {
@@ -742,13 +742,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       try {
         if (q.direction === 'backup') {
-          const h = getHandle(q.sourceId);
+          const src = state.sources.find((s) => s.id === q.sourceId);
+          const h = getHandle(q.sourceId) || (src?.uri ? { uri: src.uri, mime: src.mime || 'application/octet-stream', size: src.size } : undefined);
           if (!h) throw new TgError('ফাইলটি এখন অ্যাক্সেসযোগ্য নেই — আবার বাছাই করুন বা ফোল্ডার ওয়াচ চালু করুন', 410);
           if (session.mode === 'direct') {
-            if (!h.blob) throw new TgError('ফাইল blob নেই — আবার বাছাই করুন', 410);
+            if (!h.blob && !h.uri) throw new TgError('ফাইলটি পড়া যাচ্ছে না — আবার বাছাই করুন', 410);
             if (q.size > 2000 * MB) throw new TgError('MTProto সীমা: ২০০০ MB-র বেশি ফাইল সম্ভব নয়', 413);
-            const r = await directUpload({ apiId: session.apiId!, apiHash: session.apiHash! }, session.sessionString!, h.blob, q.name, onProgress, abortCheck);
-            if (typeof r.size === 'number' && r.size > 0 && r.size !== q.size) throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
+            const r = await directUpload(
+              { apiId: session.apiId!, apiHash: session.apiHash! },
+              session.sessionString!,
+              { blob: h.blob, uri: h.uri, name: q.name, mime: h.mime, size: q.size || h.size || 0 },
+              onProgress,
+              abortCheck,
+            );
+            if (typeof r.size === 'number' && r.size > 0 && q.size > 0 && r.size !== q.size) throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
             dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.msgId, fileId: r.fileId || String(r.msgId), chatId: r.chatId });
             return;
           }

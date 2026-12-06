@@ -14,6 +14,7 @@ export interface FileHandle {
   blob?: Blob;
   uri?: string;
   mime: string;
+  size?: number;
 }
 
 const handles = new Map<string, FileHandle>();
@@ -64,6 +65,8 @@ export async function pickFiles(): Promise<SourceFile[]> {
       createdAt: Date.now(),
       lastModified: a.lastModified || Date.now(),
       source: 'pick',
+      uri: Platform.OS === 'web' ? undefined : a.uri,
+      mime,
     });
   }
   return out;

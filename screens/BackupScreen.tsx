@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, Switch, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useNavigation } from '@react-navigation/native';
 import type { QueueStatus, Schedule } from '../lib/types';
 import { useApp, useStats, useTheme } from '../state/AppContext';
 import { CATEGORIES, CATEGORY_ORDER, SCHEDULES, formatBytes, dailyLabel, formatCountdown } from '../lib/format';
@@ -8,6 +9,7 @@ import { AppHeader, Card, Chip, EmptyState, GhostButton, IconBtn, PrimaryButton,
 import { mediaScanSupported, ensureMediaPermission } from '../lib/mediaScan';
 import { contactsSupported, backupContacts } from '../lib/contacts';
 import { QueueCard } from '../components/QueueCard';
+import { DevicePreviewCard } from '../components/DevicePreviewCard';
 
 const ORDER: Record<QueueStatus, number> = { uploading: 0, waiting: 1, queued: 2, paused: 3, error: 4, done: 5 };
 
@@ -20,6 +22,7 @@ const NET_LABEL: Record<string, { label: string; icon: string }> = {
 
 export default function BackupScreen() {
   const c = useTheme();
+  const navigation = useNavigation<any>();
   const { state, dispatch, pickAndQueue, startWatchAndScan, stopWatchAndClear, renewWatchAndScan } = useApp();
   const stats = useStats();
   const [expanded, setExpanded] = useState(false);
@@ -69,7 +72,7 @@ export default function BackupScreen() {
       {/* স্ক্যান ও ব্যাকআপ ড্যাশবোর্ড */}
       <Card>
         <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800' }}>স্ক্যান ও ব্যাকআপ ড্যাশবোর্ড</Text>
-        <Text style={{ color: c.sub, fontSize: 11, marginTop: 2, marginBottom: 12 }}>হিসাবের ভিত্তি: অ্যাক্সেসযোগ্য ও নির্বাচিত ডেটা — পুরো ফোন নয়</Text>
+        <Text style={{ color: c.sub, fontSize: 11, marginTop: 2, marginBottom: 12 }}>হিসাবের ভিত্তি: অ্যাক্সেসযোগ্য ডেটা — পুরো ফোনের ফাইল নিচের "ফোনের ফাইল" কার্ডে</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {[
             { l: 'পাওয়া', n: stats.foundCount, b: stats.foundBytes, col: c.accent },
@@ -185,6 +188,9 @@ export default function BackupScreen() {
         </Text>
       </Card>
 
+      {/* ফোনের আসল ফাইল প্রিভিউ */}
+      <DevicePreviewCard onOpen={(params) => navigation.navigate('DeviceFiles', params)} />
+
       {/* আসল ফাইল সোর্স */}
       <SectionTitle title="ব্যাকআপ সোর্স — আসল ফাইল" style={{ marginTop: 20 }} />
       <Card>
@@ -198,6 +204,17 @@ export default function BackupScreen() {
             style={{ flex: 1 }}
           />
         </View>
+        <Pressable
+          onPress={() => navigation.navigate('DeviceFiles')}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, backgroundColor: c.accent + '12', borderRadius: 12, padding: 10, opacity: pressed ? 0.85 : 1 })}
+        >
+          <Ionicons name="phone-portrait" size={18} color={c.accent} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: c.text, fontSize: 12.5, fontWeight: '700' }}>ডিভাইস স্টোরেজ — সব ফোল্ডার ও হাইড ফাইল</Text>
+            <Text style={{ color: c.sub, fontSize: 10.5, marginTop: 1 }}>ছবি, ভিডিও, ডকুমেন্ট, APK, ডাউনলোড — সব দেখুন ও ব্যাকআপ করুন</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={c.accent} />
+        </Pressable>
         {state.watchName ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, backgroundColor: c.success + '14', borderRadius: 12, padding: 10 }}>
             <Ionicons name="eye" size={16} color={c.success} />
