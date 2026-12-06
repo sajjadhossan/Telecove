@@ -18,7 +18,7 @@ export function errorHint(error: string | undefined, mode?: 'bot' | 'mtproto' | 
       : { text: 'Bot API সীমা (৫০/২০ MB) — Local Bot API Server যুক্ত করলে ২০০০ MB চলবে', button: 'সেটিংস', icon: 'server', action: 'settings' };
   }
   if (/প্রক্সি|proxy/i.test(e)) {
-    return { text: 'প্রক্সি সাড়া দেয়নি — নিজের মেশিনে npm run proxy চালু করুন', button: 'গাইড', icon: 'terminal', action: 'devguide' };
+    return { text: 'পুরোনো প্রক্সি-সেশন আর কাজ করছে না — ফোন নম্বর দিয়ে সরাসরি আবার লগইন করুন (কোনো সার্ভার লাগে না)', button: 'সেটিংস', icon: 'phone-portrait', action: 'settings' };
   }
   if (/Unauthorized|401|টোকেন|token/i.test(e)) {
     return { text: 'বট টোকেন অবৈধ/মেয়াদোত্তীর্ণ — নতুন টোকেন দিয়ে সংযুক্ত করুন', button: 'সেটিংস', icon: 'key', action: 'settings' };

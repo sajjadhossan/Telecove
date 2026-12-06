@@ -38,15 +38,42 @@ export class MtWebSocket {
     }
     this.client = ws;
 
+    // নেটওয়ার্ক "ফাঁকা" থাকলে RN-এর WebSocket অনির্দিষ্টকাল ঝুলে থাকে — একটাই
+    // নির্ভরযোগ্য সমাধান: নিজের টাইমআউট। ১৫ সেকেন্ডে না খুললে পরিষ্কার বাংলা error।
     return new Promise<this>((resolve, reject) => {
-      ws.onopen = () => {
-        this.receive();
-        resolve(this);
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
       };
-      ws.onerror = () => reject(new Error(`Telegram-এ WebSocket সংযোগ ব্যর্থ (${this.url})`));
+      const timer = setTimeout(() => {
+        finish(() => {
+          this.closed = true;
+          this.resolveRead?.(false);
+          try {
+            ws.close();
+          } catch {
+            // ইতিমধ্যে বন্ধ
+          }
+          reject(new Error('Telegram-এর সাথে সংযোগ সময় শেষ (WebSocket timeout) — ইন্টারনেট বদলে আবার চেষ্টা করুন'));
+        });
+      }, 15000);
+
+      ws.onopen = () => {
+        finish(() => {
+          this.receive();
+          resolve(this);
+        });
+      };
+      ws.onerror = () => {
+        finish(() => reject(new Error(`Telegram-এ WebSocket সংযোগ ব্যর্থ (${this.url})`)));
+      };
       ws.onclose = () => {
         this.closed = true;
         this.resolveRead?.(false);
+        finish(() => reject(new Error(`Telegram সংযোগ বন্ধ হয়ে গেছে (${this.url})`)));
       };
     });
   }

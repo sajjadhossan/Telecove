@@ -7,7 +7,7 @@
 ## ✨ ফিচার
 
 - **আসল টেলিগ্রাম লগইন** — @BotFather টোকেন যাচাই (`getMe`) → টেলিগ্রামে Start চাপলে `getUpdates` থেকে আসল ইউজার প্রোফাইল + চ্যাট শনাক্ত; টোকেন/সেশন নেটিভে OS-এনক্রিপ্টেড SecureStore-এ সংরক্ষিত
-- **ফোন নম্বর লগইন (MTProto API ID/hash)** — ফোন → টেলিগ্রাম কোড → 2FA; ওয়েবে GramJS, নেটিভে `EXPO_PUBLIC_MT_PROXY_URL` দিলে Node+GramJS প্রক্সি (proxy token support সহ); ফাইল স্বয়ংক্রিয় **TeleCove Vault** private চ্যানেলে (২ GB/ফাইল), ব্যর্থ হলে Saved Messages-এ fallback — [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
+- **ফোন নম্বর লগইন (MTProto API ID/hash)** — ফোন → টেলিগ্রাম কোড → 2FA; **সম্পূর্ণ অ্যাপের ভেতরেই GramJS + WebSocket** — কোনো প্রক্সি/সার্ভার লাগে না; ফাইল স্বয়ংক্রিয় **TeleCove Vault** private চ্যানেলে (২ GB/ফাইল), ব্যর্থ হলে Saved Messages-এ fallback — [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
 - **A to Z অটো ব্যাকআপ** — ৭ ক্যাটাগরি: ছবি, ভিডিও, অডিও, ডকুমেন্ট, অ্যাপ (APK), কন্টাক্ট, অন্যান্য
 - **ব্যাকআপ ইঞ্জিন** — ২টি প্যারালাল আপলোড, লাইভ প্রগ্রেস ও MB/s স্পিড, এরর + রিট্রাই, pause/resume/cancel
 - **স্মার্ট শর্ত** — শুধু ওয়াই-ফাই, শুধু চার্জিংয়ের সময়, স্ক্যান শিডিউল (তাত্ক্ষণিক/১৫মি/১ঘণ্টা/দৈনিক), ক্যাটাগরি টগল
@@ -27,7 +27,7 @@ npx expo start          # Expo Go দিয়ে QR স্ক্যান (Andr
 npx expo start --web    # ব্রাউজারে
 ```
 
-ফোন লগইন (ঐচ্ছিক প্রক্সি): `API_ID=… API_HASH=… npm run proxy` — বিস্তারিত [`docs/MTProto_PROXY.md`](docs/MTProto_PROXY.md)
+ফোন লগইন: লগইন স্ক্রিন → **📱 ফোন নম্বর** → api_id/api_hash (বিল্ডে বেক করা থাকলে লাগে না) → কোড → 2FA। কোনো প্রক্সি চালাতে হয় না।
 
 লগইন: টেলিগ্রামে [@BotFather](https://t.me/BotFather) → `/newbot` → টোকেন অ্যাপে বসান → যাচাই → টেলিগ্রামে বট খুলে **Start** চাপুন → অ্যাপ নিজে থেকেই আপনার আসল অ্যাকাউন্ট শনাক্ত করে নেবে।
 

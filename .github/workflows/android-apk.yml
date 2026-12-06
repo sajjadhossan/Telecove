@@ -114,9 +114,7 @@ jobs:
 
       - name: Prebuild JS bundle (embedded, standalone)
         env:
-          # GitHub repo secrets → APK-তে bake হয় (ফোন লগইন/ভল্ট প্রক্সি)
-          EXPO_PUBLIC_MT_PROXY_URL: ${{ secrets.MT_PROXY_URL }}
-          EXPO_PUBLIC_MT_PROXY_TOKEN: ${{ secrets.MT_PROXY_TOKEN }}
+          # GitHub repo secrets → APK-তে bake হয় (ফোন লগইন সরাসরি চলে; প্রক্সি লাগে না)
           # একবার এন্ট্রির বদলে বিল্ডেই বসানো (⚠️ APK থেকে বের করা সম্ভব — dedicated api_id ব্যবহার করুন)
           EXPO_PUBLIC_TG_API_ID: ${{ secrets.TG_API_ID }}
           EXPO_PUBLIC_TG_API_HASH: ${{ secrets.TG_API_HASH }}
@@ -128,7 +126,6 @@ jobs:
             --bundle-output android/app/src/main/assets/index.android.bundle \
             --assets-dest android/app/src/main/res
           ls -lh android/app/src/main/assets/index.android.bundle
-          if [ -n "$EXPO_PUBLIC_MT_PROXY_URL" ]; then echo "PROXY_BAKED=yes"; else echo "PROXY_BAKED=no"; fi
           if [ -n "$EXPO_PUBLIC_TG_API_ID" ] && [ -n "$EXPO_PUBLIC_TG_API_HASH" ]; then echo "CREDS_BAKED=yes"; else echo "CREDS_BAKED=no"; fi
           if [ -n "$EXPO_PUBLIC_TG_BOT_TOKEN" ]; then echo "BOT_TOKEN_BAKED=yes"; else echo "BOT_TOKEN_BAKED=no"; fi
 

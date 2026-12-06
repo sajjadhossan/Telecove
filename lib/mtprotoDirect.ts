@@ -24,7 +24,8 @@ function newClient(creds: ApiCreds, sessionString = ''): TelegramClient {
   return new TelegramClient(new StringSession(sessionString), creds.apiId, creds.apiHash, {
     ...mtprotoClientParams,
     connectionRetries: 3,
-    autoReconnect: false,
+    requestRetries: 3,
+    autoReconnect: true,
     retryDelay: 1000,
   } as any);
 }

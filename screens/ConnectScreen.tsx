@@ -5,7 +5,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { DARK } from '../lib/theme';
 import { DEFAULT_API_BASE, TgError, getMe, getUpdates } from '../lib/telegram';
 import { directSendCode, directSignIn, directPassword } from '../lib/mtprotoDirect';
-import { mtHealth, mtPassword, mtSendCode, mtSignIn } from '../lib/mtproto';
 import { getApiCreds, setApiCreds } from '../lib/apiCreds';
 import { BAKED_API_HASH, BAKED_API_ID, BAKED_BOT_API_BASE, BAKED_BOT_TOKEN, HAS_BAKED_CREDS } from '../lib/buildConfig';
 import { friendlyTgError } from '../lib/tgErrors';
@@ -13,9 +12,8 @@ import { CodeBlock, GhostButton, IconBtn, PrimaryButton, SegmentedControl } from
 
 const c = DARK;
 
-// ঐচ্ছিক ফলব্যাক: `EXPO_PUBLIC_MT_PROXY_URL` সেট থাকলে ফোন-লগইন Node প্রক্সি দিয়ে চলবে।
-// না থাকলে (ডিফল্ট) অ্যাপের ভেতরেই GramJS + WebSocket MTProto ব্যবহার হয়।
-const MT_PROXY = (process.env.EXPO_PUBLIC_MT_PROXY_URL || '').trim().replace(/\/$/, '');
+// ফোন-লগইন সবসময় অ্যাপের ভেতরেই (GramJS + WebSocket) চলে — কোনো প্রক্সি/সার্ভার লাগে না।
+// পুরোনো প্রক্সি-সেশন (mode: 'mtproto') শুধু অপারেশনের জন্য lib/mtproto.ts ব্যবহার করে।
 
 interface BotInfo {
   botUsername: string;
@@ -175,7 +173,7 @@ export default function ConnectScreen({ navigation }: any) {
       apiHash: apiHashStr.trim() || undefined,
       sessionString: auth.sessionString,
       sessionId: auth.sessionId,
-      proxyUrl: auth.mode === 'mtproto' ? MT_PROXY : undefined,
+      proxyUrl: undefined,
       name: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'টেলিগ্রাম ইউজার',
       username: user.username || '',
       userId: user.id,
@@ -192,23 +190,13 @@ export default function ConnectScreen({ navigation }: any) {
     setBusy(true);
     setError('');
     try {
-      // প্রক্সি মোডে api_id/api_hash প্রক্সি সার্ভারে থাকে; অ্যাপে বাধ্যতামূলক নয়
-      if (!MT_PROXY) {
-        const cr = creds();
-        if (!cr.apiId || !cr.apiHash) throw new TgError('API আইডি ও হ্যাশ দিন (my.telegram.org)', 400);
-        await setApiCreds(cr);
-        setCredsSaved(true);
-        setShowCreds(false);
-      }
-      if (MT_PROXY) {
-        const h = await mtHealth(MT_PROXY);
-        if (!h.mtproto || !h.configured) throw new TgError('প্রক্সিতে API_ID/API_HASH কনফিগার করা নেই', 500);
-        const r = await mtSendCode(MT_PROXY, phone.trim());
-        setHash(r.phoneCodeHash);
-      } else {
-        const r = await directSendCode(creds(), phone.trim());
-        setHash(r.phoneCodeHash);
-      }
+      const cr = creds();
+      if (!cr.apiId || !cr.apiHash) throw new TgError('API আইডি ও হ্যাশ দিন (my.telegram.org)', 400);
+      await setApiCreds(cr);
+      setCredsSaved(true);
+      setShowCreds(false);
+      const r = await directSendCode(cr, phone.trim());
+      setHash(r.phoneCodeHash);
       setCode('');
       setPPhase('code');
     } catch (e: any) {
@@ -222,24 +210,13 @@ export default function ConnectScreen({ navigation }: any) {
     setBusy(true);
     setError('');
     try {
-      if (MT_PROXY) {
-        const r = await mtSignIn(MT_PROXY, phone.trim(), code.trim(), hash);
-        if ('passwordNeeded' in r) {
-          setTempId(r.tempId);
-          setPassword('');
-          setPPhase('password');
-        } else {
-          finishMt(r.user, { mode: 'mtproto', sessionId: r.sessionId });
-        }
+      const r = await directSignIn(creds(), phone.trim(), code.trim(), hash);
+      if ('passwordNeeded' in r) {
+        setTempId(r.tempId);
+        setPassword('');
+        setPPhase('password');
       } else {
-        const r = await directSignIn(creds(), phone.trim(), code.trim(), hash);
-        if ('passwordNeeded' in r) {
-          setTempId(r.tempId);
-          setPassword('');
-          setPPhase('password');
-        } else {
-          finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
-        }
+        finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
       }
     } catch (e: any) {
       setError(friendlyTgError(e, 'কোড যাচাই ব্যর্থ'));
@@ -252,13 +229,8 @@ export default function ConnectScreen({ navigation }: any) {
     setBusy(true);
     setError('');
     try {
-      if (MT_PROXY) {
-        const r = await mtPassword(MT_PROXY, tempId, password);
-        finishMt(r.user, { mode: 'mtproto', sessionId: r.sessionId });
-      } else {
-        const r = await directPassword(creds(), tempId, password);
-        finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
-      }
+      const r = await directPassword(creds(), tempId, password);
+      finishMt(r.user, { mode: 'direct', sessionString: r.sessionString });
     } catch (e: any) {
       setError(friendlyTgError(e, 'পাসওয়ার্ড যাচাই ব্যর্থ'));
     } finally {
