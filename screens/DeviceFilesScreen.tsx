@@ -172,7 +172,8 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       if (folder === '') list = list.filter((f) => !!f.path && !f.path.includes('/'));
       else if (folder === '(গ্যালারি ইনডেক্স)') list = list.filter((f) => !f.path || f.path.startsWith('content://') || f.path.startsWith('file://'));
       else list = list.filter((f) => f.path === folder || (f.path || '').startsWith(folder + '/'));
-    }    if (q) list = list.filter((f) => f.name.toLowerCase().includes(q) || (f.path || '').toLowerCase().includes(q));
+    }
+    if (q) list = list.filter((f) => f.name.toLowerCase().includes(q) || (f.path || '').toLowerCase().includes(q));
     return list;
   }, [baseFiles, cat, folder, query]);
 
@@ -547,7 +548,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     <Screen>
       <AppHeader
         title="ডিভাইস ফাইল"
-        subtitle={result ? `${result.rootName} • ${result.files.length}টি ফাইল • ${result.hiddenCount}টি হাইড` : 'সব ফোল্ডার, হাইড ফাইল ও সব ধরনের ফাইল'}
+        subtitle={tab === 'gallery' ? `${galleryFolders.length}টি ফোল্ডার • ${galleryFiles.length}টি মিডিয়া/ডকুমেন্ট` : result ? `${result.rootName} • ${result.files.length}টি ফাইল • ${result.hiddenCount}টি হাইড` : 'সব ফোল্ডার, হাইড ফাইল ও সব ধরনের ফাইল'}
         onBack={() => navigation.goBack()}
         right={<IconBtn name="refresh" onPress={() => void (tab === 'gallery' && !(fullAccess || safRoot) ? runGallery() : runScan(fullAccess ? 'full' : 'auto'))} />}
       />
