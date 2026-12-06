@@ -21,7 +21,7 @@ function statOf(path) {
 const promises = {
   async readFile(path) {
     // সম্পূর্ণ ফাইল বাফারে (ছোট ফাইল: <২০MB) — GramJS এভাবেই পড়ে
-    return Buffer.from(new File(path).bytes());
+    return Buffer.from(new File(path).bytesSync());
   },
   async stat(path) {
     return statOf(path);

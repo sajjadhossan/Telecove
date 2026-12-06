@@ -763,7 +763,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (cfg.proxy && q.size > 2000 * MB) throw new TgError('MTProto সীমা: ২০০০ MB-র বেশি ফাইল সম্ভব নয়', 413);
           const r = await uploadFile(cfg, session.chatId, { blob: h.blob, uri: h.uri, name: q.name, mime: h.mime }, onProgress, abortCheck);
           // ইন্টিগ্রিটি ভেরিফিকেশন: টেলিগ্রামের ফেরত সাইজ ≠ সোর্স সাইজ হলে আসল এরর + অটো-রিট্রই
-          if (typeof r.size === 'number' && r.size > 0 && r.size !== q.size) {
+          if (typeof r.size === 'number' && r.size > 0 && q.size > 0 && r.size !== q.size) {
             throw new TgError(`ইন্টিগ্রিটি ভেরিফিকেশন ব্যর্থ: টেলিগ্রাম ${formatBytes(r.size)} ফেরত দিয়েছে, সোর্স ${formatBytes(q.size)}`, 409);
           }
           dispatch({ type: 'ITEM_DONE', id: q.id, msgId: r.messageId, fileId: r.fileId, chatId: r.chatId });

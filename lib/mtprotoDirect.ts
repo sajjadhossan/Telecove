@@ -204,6 +204,16 @@ async function makeCustomFile(input: DirectUploadInput): Promise<CustomFile> {
         size = 0;
       }
     }
+    // কিছু content:// URI সাইজ দেয় না — ছোট ফাইল হলে একবার পড়ে নিই
+    if (!size) {
+      try {
+        const bytes = await new FsFile(input.uri).bytes();
+        if (bytes.length) return new CustomFile(input.name, bytes.length, '', Buffer.from(bytes));
+      } catch {
+        // নিচে এরর দিই
+      }
+    }
+    if (!size) throw new Error('ফাইলের আকার পাওয়া যায়নি — ফাইলটি আবার বাছাই করুন');
     return new CustomFile(input.name, size, input.uri);
   }
   throw new Error('ফাইল পড়া যায়নি — আবার বাছাই করুন');
