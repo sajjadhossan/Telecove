@@ -174,10 +174,17 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       toast('সব ফাইল ইতিমধ্যে কিউতে বা ক্লাউডে আছে');
       return;
     }
-    const CHUNK = 400;
-    for (let i = 0; i < fresh.length; i += CHUNK) {
-      dispatch({ type: 'REGISTER_FILES', files: fresh.slice(i, i + CHUNK), mode: 'manual' });
+    // Android AsyncStorage-এ এক রেকর্ড খুব বড় হলে পড়া যায় না — তাই একবারে
+    // সীমিত সংখ্যক ফাইল কিউতে দিই; বাকিগুলো ফিল্টার/সার্চ করে পরে দেওয়া যাবে।
+    const MAX_PER_ADD = 2500;
+    const batch = fresh.slice(0, MAX_PER_ADD);
+    const CHUNK = 250;
+    for (let i = 0; i < batch.length; i += CHUNK) {
+      dispatch({ type: 'REGISTER_FILES', files: batch.slice(i, i + CHUNK), mode: 'manual' });
       await new Promise((r) => setTimeout(r, 0));
+    }
+    if (fresh.length > MAX_PER_ADD) {
+      toast(`প্রথম ${MAX_PER_ADD}টি ব্যাকআপে যোগ হয়েছে — বাকিগুলো ফিল্টার/সার্চ করে আবার যোগ করুন`, 'info');
     }
     setSelected(new Set());
   };
