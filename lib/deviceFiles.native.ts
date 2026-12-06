@@ -21,6 +21,10 @@ const ANDROID_PACKAGE = 'com.telecove.app';
 const DEFAULT_MAX_FILES = 60000;
 const DEFAULT_MAX_DEPTH = 32;
 const SKIP_DIRS = new Set(['lost+found']);
+const PRIORITY_DIRS = [
+  'dcim', 'pictures', 'movies', 'download', 'downloads', 'documents', 'music',
+  'whatsapp', 'telegram', 'recordings', 'videos', 'audio', 'bluetooth', 'screenshots',
+];
 
 export interface DeviceFolder {
   name: string;
@@ -83,22 +87,53 @@ export async function forgetDeviceRoot(): Promise<void> {
 
 // ─── All-files access (MANAGE_EXTERNAL_STORAGE) ───
 // সেটিংসে গিয়ে ব্যবহারকারী একবার টগল করবেন; Android নিজেই এটা সংরক্ষণ করে।
+// Android-এ "আছে কি না" সরাসরি জিজ্ঞাসার API নেই — তাই রুটে একটি লুকানো
+// প্রোব ফাইল লিখে দেখি (শুধু all-files access থাকলে লেখা যায়), সাথে সাথে মুছে ফেলি।
+let accessCache: { value: boolean; at: number } | null = null;
+
 export async function hasAllFilesAccess(): Promise<boolean> {
   if (!deviceScanSupported()) return false;
+  // শুধু ইতিবাচক ফলাফল ক্যাশ করি — সেটিংস থেকে ফিরে এলে সাথে সাথে নতুন করে দেখবে
+  if (accessCache?.value && Date.now() - accessCache.at < 60_000) return true;
+  let granted = false;
   try {
-    const entries = new Directory(INTERNAL_ROOT).list();
-    if (entries.length === 0) return false;
-    // সাধারণ ফোনে এই ফোল্ডারগুলোর অন্তত একটি থাকবেই; অ্যাক্সেস ছাড়া
-    // scoped storage-এ রুট লিস্টিং সাধারণত খালি/সীমিত আসে।
-    const known = new Set(['DCIM', 'Download', 'Documents', 'Pictures', 'Movies', 'Android', 'Music', 'Telegram', 'WhatsApp']);
-    return entries.some((e) => known.has(e.name));
+    const probe = new File(`${INTERNAL_ROOT}/.telecove_access_probe`);
+    probe.create({ overwrite: true, intermediates: false });
+    try {
+      probe.delete();
+    } catch {
+      // প্রোব মুছতে না পারলেও অ্যাক্সেস আছে
+    }
+    granted = true;
   } catch {
-    return false;
+    // লেখা যায়নি — নিচে পড়ার চেষ্টা
   }
+  if (!granted) {
+    try {
+      const entries = new Directory(INTERNAL_ROOT).list();
+      if (entries.length > 0) {
+        const known = new Set([
+          'DCIM', 'Download', 'Downloads', 'Documents', 'Pictures', 'Movies', 'Music', 'Android',
+          'WhatsApp', 'Telegram', 'MIUI', 'bluetooth', 'Alarms', 'Notifications', 'Podcasts',
+          'Ringtones', 'Recordings', 'Audio', 'Videos', '.thumbnails', 'Samsung', 'Pictures',
+        ]);
+        granted = entries.some((e) => known.has(e.name));
+      }
+    } catch {
+      granted = false;
+    }
+  }
+  accessCache = { value: granted, at: Date.now() };
+  return granted;
+}
+
+export function invalidateDeviceAccessCache(): void {
+  accessCache = null;
 }
 
 export async function openAllFilesAccessSettings(): Promise<boolean> {
   if (!deviceScanSupported()) return false;
+  accessCache = null;
   try {
     await IntentLauncher.startActivityAsync('android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION', { data: `package:${ANDROID_PACKAGE}` });
     return true;
@@ -203,6 +238,18 @@ export async function scanDeviceRoot(opts: { maxFiles?: number; maxDepth?: numbe
       const ad = a instanceof Directory ? 0 : 1;
       const bd = b instanceof Directory ? 0 : 1;
       if (ad !== bd) return ad - bd;
+      // মিডিয়া-ফোল্ডার আগে (বড় স্ক্যানে সীমায় পৌঁছালেও ছবি/ভিডিও আগে পাওয়া যায়),
+      // Android/data-এর মতো ভারী ফোল্ডার ও ডট-ফোল্ডার পরে
+      const rank = (n: string) => {
+        if (n.startsWith('.')) return 30;
+        const i = PRIORITY_DIRS.indexOf(n.toLowerCase());
+        if (i >= 0) return i;
+        if (n.toLowerCase() === 'android') return 25;
+        return 20;
+      };
+      const ra = rank(a.name);
+      const rb = rank(b.name);
+      if (ra !== rb) return ra - rb;
       return a.name.localeCompare(b.name);
     });
 

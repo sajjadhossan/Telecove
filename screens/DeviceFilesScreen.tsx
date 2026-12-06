@@ -109,8 +109,8 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       setSafRoot(root);
       if (initialMode) void runScan(initialMode);
       else if (tab === 'gallery') {
-        const granted = await mediaPermissionGranted();
-        if (alive && granted) void runGallery();
+        if (full || root) void runScan(full ? 'full' : 'auto');
+        else if (await mediaPermissionGranted()) void runGallery();
       } else if (!getLastDeviceScan() && (full || root)) void runScan(full ? 'full' : 'auto');
     })();
     return () => {
@@ -144,21 +144,75 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
   const mediaQueued = useMemo(() => new Set(state.queue.filter((q) => q.direction === 'backup').map((q) => q.sourceId)), [state.queue]);
   const mediaCloud = useMemo(() => new Set(state.cloud.map((f) => f.sourceId)), [state.cloud]);
 
-  const baseFiles = tab === 'gallery' ? media : result?.files ?? [];
+  // গ্যালারি = পুরো স্টোরেজ স্ক্যানের ছবি/ভিডিও/অডিও/ডকুমেন্ট (MediaStore নয়)।
+  // MediaStore শুধু বাড়তি সোর্স — স্ক্যানে না-পড়া মিডিয়া থাকলে যোগ হয় (ডুপ্লিকেট বাদ)।
+  const galleryFiles = useMemo(() => {
+    const cats = new Set<Category>(['photos', 'videos', 'audio', 'documents']);
+    const fromDevice = (result?.files ?? []).filter((f) => cats.has(f.category));
+    const key = (f: SourceFile) => `${f.name}|${f.size}|${Math.round((f.lastModified || 0) / 1000)}`;
+    const seen = new Set(fromDevice.map(key));
+    const merged = [...fromDevice];
+    for (const f of media) {
+      const k = key(f);
+      if (seen.has(k)) continue;
+      if (cats.has(f.category)) {
+        seen.add(k);
+        merged.push(f);
+      }
+    }
+    return merged;
+  }, [result, media]);
+
+  const baseFiles = tab === 'gallery' ? galleryFiles : result?.files ?? [];
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     let list = baseFiles;
     if (cat !== 'all') list = list.filter((f) => f.category === cat);
-    if (tab === 'storage' && folder) list = list.filter((f) => f.path === folder || (f.path || '').startsWith(folder + '/'));
-    if (q) list = list.filter((f) => f.name.toLowerCase().includes(q) || (f.path || '').toLowerCase().includes(q));
+    if (folder !== null) {
+      if (folder === '') list = list.filter((f) => !!f.path && !f.path.includes('/'));
+      else if (folder === '(গ্যালারি ইনডেক্স)') list = list.filter((f) => !f.path || f.path.startsWith('content://') || f.path.startsWith('file://'));
+      else list = list.filter((f) => f.path === folder || (f.path || '').startsWith(folder + '/'));
+    }    if (q) list = list.filter((f) => f.name.toLowerCase().includes(q) || (f.path || '').toLowerCase().includes(q));
     return list;
-  }, [baseFiles, cat, folder, query, tab]);
+  }, [baseFiles, cat, folder, query]);
 
   const folders = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = result?.folders ?? [];
     return q ? list.filter((f) => f.name.toLowerCase().includes(q)) : list;
   }, [result, query]);
+
+  // গ্যালারির ফোল্ডার সারসংক্ষেপ — শুধু মিডিয়া/ডকুমেন্ট আছে এমন ফোল্ডার
+  const galleryFolders = useMemo(() => {
+    const map = new Map<string, { count: number; size: number; hidden: number }>();
+    const add = (key: string, f: SourceFile) => {
+      const agg = map.get(key) || { count: 0, size: 0, hidden: 0 };
+      agg.count += 1;
+      agg.size += f.size;
+      const hidden = (f.name || '').startsWith('.') || (f.path || '').split('/').some((s) => s.startsWith('.'));
+      if (hidden) agg.hidden += 1;
+      map.set(key, agg);
+    };
+    for (const f of galleryFiles) {
+      const p = f.path || '';
+      const isStoreUri = !p || p.startsWith('content://') || p.startsWith('file://');
+      if (isStoreUri) {
+        add('(গ্যালারি ইনডেক্স)', f);
+        continue;
+      }
+      const parts = p.split('/').filter(Boolean);
+      if (parts.length <= 1) {
+        add('(root)', f);
+        continue;
+      }
+      const dirs = parts.slice(0, -1);
+      for (let i = 1; i <= dirs.length; i += 1) add(dirs.slice(0, i).join('/'), f);
+    }
+    const q = query.trim().toLowerCase();
+    const list = [...map.entries()].map(([name, v]) => ({ name, path: name, ...v }));
+    const out = q ? list.filter((f) => f.name.toLowerCase().includes(q)) : list;
+    return out.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [galleryFiles, query]);
 
   const counts = useMemo(() => {
     const byCat = {} as Record<Category | 'all', number>;
@@ -205,6 +259,22 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     const total = result.files.reduce((a, f) => a + f.size, 0);
     return { total };
   }, [result]);
+
+  const gallerySummary = useMemo(() => {
+    let total = 0;
+    let hidden = 0;
+    for (const f of galleryFiles) {
+      total += f.size;
+      if ((f.name || '').startsWith('.') || (f.path || '').split('/').some((s) => s.startsWith('.'))) hidden += 1;
+    }
+    return { total, hidden, files: galleryFiles.length, folders: galleryFolders.length };
+  }, [galleryFiles, galleryFolders]);
+
+  const summary = tab === 'gallery'
+    ? gallerySummary
+    : result
+      ? { files: result.files.length, folders: result.folders.length, hidden: result.hiddenCount, total: storageSummary?.total ?? 0 }
+      : null;
 
   const header = (
     <View>
@@ -280,6 +350,16 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
                 setQuery('');
                 setCat('all');
                 setFolder(null);
+                // গ্যালারি ট্যাব = পুরো স্টোরেজের মিডিয়া; অ্যাক্সেস থাকলে পূর্ণ স্ক্যান
+                if (t.k === 'gallery') {
+                  if (fullAccess || safRoot) {
+                    if (!getLastDeviceScan()) void runScan(fullAccess ? 'full' : 'auto');
+                  } else if (!media.length) {
+                    void mediaPermissionGranted().then((ok) => {
+                      if (ok) void runGallery();
+                    });
+                  }
+                }
               }}
               style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 11, backgroundColor: active ? c.accent : 'transparent' }}
             >
@@ -291,13 +371,13 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       </View>
 
       {/* সারসংক্ষেপ */}
-      {tab === 'storage' && result && (
+      {summary && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           {[
-            { l: 'ফাইল', v: String(result.files.length) },
-            { l: 'ফোল্ডার', v: String(result.folders.length) },
-            { l: 'হাইড ফাইল', v: String(result.hiddenCount) },
-            { l: 'সাইজ', v: storageSummary ? formatBytes(storageSummary.total) : '—' },
+            { l: tab === 'gallery' ? 'মিডিয়া/ডকুমেন্ট' : 'ফাইল', v: String(summary.files) },
+            { l: 'ফোল্ডার', v: String(summary.folders) },
+            { l: 'হাইড ফাইল', v: String(summary.hidden) },
+            { l: 'সাইজ', v: formatBytes(summary.total) },
           ].map((s) => (
             <View key={s.l} style={{ flexGrow: 1, minWidth: '22%', backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 10 }}>
               <Text style={{ color: c.sub, fontSize: 10.5, fontWeight: '700' }}>{s.l}</Text>
@@ -311,11 +391,18 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
         <Card style={{ marginBottom: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Ionicons name="images" size={18} color={c.accent} />
-            <Text style={{ color: c.text, fontSize: 13, fontWeight: '700', flex: 1 }}>গ্যালারির ছবি, ভিডিও ও অডিও</Text>
-            <GhostButton small label={media.length ? 'আবার স্ক্যান' : 'অনুমতি ও স্ক্যান'} icon="scan" onPress={() => void runGallery()} disabled={busy} />
+            <Text style={{ color: c.text, fontSize: 13, fontWeight: '700', flex: 1 }}>ফোনের সব ছবি, ভিডিও, অডিও ও ডকুমেন্ট</Text>
+            <GhostButton
+              small
+              label={busy ? '…' : 'স্ক্যান'}
+              icon="scan"
+              onPress={() => void (fullAccess || safRoot ? runScan(fullAccess ? 'full' : 'auto') : runGallery())}
+              disabled={busy}
+            />
           </View>
           <Text style={{ color: c.sub, fontSize: 10.5, marginTop: 6, lineHeight: 15 }}>
-            MediaStore থেকে সব মিডিয়া পেজ করে পড়া হয় (৩০০ সীমা নেই)। অনুমতি না দিলে গ্যালারি দেখা যাবে না।
+            পুরো স্টোরেজের প্রতি ফোল্ডার ও সাব-ফোল্ডার থেকে মিডিয়া পড়া হয় — Downloads, WhatsApp, Telegram, হাইড ফোল্ডার সহ। MediaStore-এ না থাকা ফাইলও দেখা যাবে।
+            {!fullAccess && !safRoot ? ' এখন MediaStore ইনডেক্স দেখানো হচ্ছে; সব ফোল্ডার দেখতে উপরে "সব ফাইল অ্যাক্সেস" দিন।' : ''}
           </Text>
         </Card>
       )}
@@ -326,7 +413,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder={tab === 'storage' ? 'ফাইল বা ফোল্ডার খুঁজুন…' : 'মিডিয়া খুঁজুন…'}
+          placeholder={tab === 'storage' ? 'ফাইল বা ফোল্ডার খুঁজুন…' : 'ছবি, ভিডিও, ডকুমেন্ট বা ফোল্ডার খুঁজুন…'}
           placeholderTextColor={c.sub + '90'}
           returnKeyType="search"
           style={{ flex: 1, color: c.text, fontSize: 14.5, height: '100%', outlineStyle: 'none' } as any}
@@ -353,26 +440,24 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
         })}
       </View>
 
-      {tab === 'storage' && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <View style={{ flexDirection: 'row', backgroundColor: c.card2, borderRadius: 11, padding: 3 }}>
-            <Pressable onPress={() => setView('files')} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: view === 'files' ? c.accent : 'transparent' }}>
-              <Text style={{ color: view === 'files' ? '#fff' : c.sub, fontSize: 11.5, fontWeight: '700' }}>ফাইল</Text>
-            </Pressable>
-            <Pressable onPress={() => setView('folders')} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: view === 'folders' ? c.accent : 'transparent' }}>
-              <Text style={{ color: view === 'folders' ? '#fff' : c.sub, fontSize: 11.5, fontWeight: '700' }}>ফোল্ডার</Text>
-            </Pressable>
-          </View>
-          {folder && (
-            <Pressable onPress={() => setFolder(null)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: c.accent + '18', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}>
-              <Ionicons name="close" size={12} color={c.accent} />
-              <Text style={{ color: c.accent, fontSize: 10.5, fontWeight: '700' }} numberOfLines={1}>{folder}</Text>
-            </Pressable>
-          )}
-          <View style={{ flex: 1 }} />
-          <Text style={{ color: c.sub, fontSize: 10.5 }}>{filtered.length}টি</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <View style={{ flexDirection: 'row', backgroundColor: c.card2, borderRadius: 11, padding: 3 }}>
+          <Pressable onPress={() => setView('files')} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: view === 'files' ? c.accent : 'transparent' }}>
+            <Text style={{ color: view === 'files' ? '#fff' : c.sub, fontSize: 11.5, fontWeight: '700' }}>ফাইল</Text>
+          </Pressable>
+          <Pressable onPress={() => setView('folders')} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: view === 'folders' ? c.accent : 'transparent' }}>
+            <Text style={{ color: view === 'folders' ? '#fff' : c.sub, fontSize: 11.5, fontWeight: '700' }}>ফোল্ডার</Text>
+          </Pressable>
         </View>
-      )}
+        {folder !== null && (
+          <Pressable onPress={() => setFolder(null)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: c.accent + '18', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}>
+            <Ionicons name="close" size={12} color={c.accent} />
+            <Text style={{ color: c.accent, fontSize: 10.5, fontWeight: '700' }} numberOfLines={1}>{folder || 'রুট'}</Text>
+          </Pressable>
+        )}
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: c.sub, fontSize: 10.5 }}>{view === 'folders' ? `${tab === 'storage' ? folders.length : galleryFolders.length}টি ফোল্ডার` : `${filtered.length}টি`}</Text>
+      </View>
 
       {selected.size > 0 && (
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
@@ -394,7 +479,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
         </Card>
       )}
 
-      {tab === 'storage' && result && result.inaccessible.length > 0 && (
+      {result && result.inaccessible.length > 0 && (
         <Card style={{ marginBottom: 10 }}>
           <Text style={{ color: c.text, fontSize: 12.5, fontWeight: '700' }}>প্রবেশ করা যায়নি ({result.inaccessible.length})</Text>
           {result.inaccessible.slice(0, 6).map((i) => (
@@ -464,22 +549,24 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
         title="ডিভাইস ফাইল"
         subtitle={result ? `${result.rootName} • ${result.files.length}টি ফাইল • ${result.hiddenCount}টি হাইড` : 'সব ফোল্ডার, হাইড ফাইল ও সব ধরনের ফাইল'}
         onBack={() => navigation.goBack()}
-        right={<IconBtn name="refresh" onPress={() => void (tab === 'gallery' ? runGallery() : runScan(fullAccess ? 'full' : 'auto'))} />}
+        right={<IconBtn name="refresh" onPress={() => void (tab === 'gallery' && !(fullAccess || safRoot) ? runGallery() : runScan(fullAccess ? 'full' : 'auto'))} />}
       />
       <FlatList
-        data={tab === 'storage' && view === 'folders' ? folders : filtered}
+        data={view === 'folders' ? (tab === 'storage' ? folders : galleryFolders) : filtered}
         keyExtractor={(item: any) => (item.id ? item.id : item.name)}
         ListHeaderComponent={header}
-        renderItem={tab === 'storage' && view === 'folders' ? (renderFolder as any) : (renderFile as any)}
+        renderItem={view === 'folders' ? (renderFolder as any) : (renderFile as any)}
         ListEmptyComponent={
           busy ? null : (
             <Card>
               <EmptyState
                 icon={tab === 'gallery' ? 'images-outline' : 'phone-portrait-outline'}
-                title={tab === 'gallery' ? 'গ্যালারি খালি' : 'কোনো ফাইল নেই'}
+                title={tab === 'gallery' ? 'কোনো মিডিয়া পাওয়া যায়নি' : 'কোনো ফাইল নেই'}
                 sub={
                   tab === 'gallery'
-                    ? 'উপরের বাটন চেপে ছবি/ভিডিও/অডিও অনুমতি দিন ও স্ক্যান করুন'
+                    ? fullAccess || safRoot
+                      ? 'উপরের "স্ক্যান" চেপে পুরো স্টোরেজের ছবি, ভিডিও, অডিও ও ডকুমেন্ট খুঁজুন'
+                      : 'সব ফোল্ডারের মিডিয়া দেখতে "সব ফাইল অ্যাক্সেস" দিন বা স্ক্যান করুন'
                     : deviceScanSupported()
                       ? 'উপরের "সব ফাইল অ্যাক্সেস" দিন বা ফোল্ডার বাছাই করে স্ক্যান করুন'
                       : 'Android APK-তে পুরো ফোন স্ক্যান করা যাবে'

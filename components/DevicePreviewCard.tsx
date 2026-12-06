@@ -98,7 +98,9 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
   const hasAccess = fullAccess || !!safRoot;
   const hiddenCount = scan?.hiddenCount ?? 0;
   const devicePreview = (scan?.files ?? []).slice(0, 4);
-  const mediaPreview = media.slice(0, 4);
+  const scanMedia = (scan?.files ?? []).filter((f) => f.category === 'photos' || f.category === 'videos' || f.category === 'audio' || f.category === 'documents');
+  const mediaPreview = (scanMedia.length ? scanMedia : media).slice(0, 4);
+  const mediaTotal = scanMedia.length || media.length;
 
   return (
     <>
@@ -113,7 +115,7 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
           {scan
             ? `${scan.rootName} — ${scan.files.length}টি ফাইল, ${scan.folders.length}টি ফোল্ডার, ${hiddenCount}টি হাইড ফাইল (সব ধরনের ফাইল সহ)`
             : mediaGranted
-              ? `${media.length}টি গ্যালারি মিডিয়া ইনডেক্সে আছে`
+              ? `${mediaTotal}টি ছবি/ভিডিও/অডিও/ডকুমেন্ট পাওয়া গেছে`
               : 'ফোনের ছবি/ভিডিও/ডকুমেন্ট ও সব ফোল্ডার দেখতে অ্যাক্সেস দিন বা স্ক্যান করুন'}
         </Text>
 
@@ -151,7 +153,7 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
 
         {mediaPreview.length > 0 && (
           <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 8 }}>
-            <Text style={{ color: c.text, fontSize: 12, fontWeight: '700', marginBottom: 2 }}>গ্যালারি থেকে পাওয়া মিডিয়া</Text>
+            <Text style={{ color: c.text, fontSize: 12, fontWeight: '700', marginBottom: 2 }}>ছবি, ভিডিও, অডিও ও ডকুমেন্ট</Text>
             {mediaPreview.map((f) => {
               const meta = CATEGORIES[f.category];
               return (
