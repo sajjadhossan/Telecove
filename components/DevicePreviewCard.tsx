@@ -26,7 +26,8 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
   const [fullAccess, setFullAccess] = useState(false);
   const [safRoot, setSafRoot] = useState<{ uri: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const autoTried = useRef(false);
+  const deviceTried = useRef(false);
+  const mediaTried = useRef(false);
 
   const refresh = useCallback(async () => {
     setScan(getLastDeviceScan());
@@ -46,9 +47,9 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
     useCallback(() => {
       let alive = true;
       void refresh().then(async (access) => {
-        if (!alive || autoTried.current) return;
-        if ((access.full || access.saf) && !getLastDeviceScan()) {
-          autoTried.current = true;
+        if (!alive) return;
+        if (!deviceTried.current && (access.full || access.saf) && !getLastDeviceScan()) {
+          deviceTried.current = true;
           setBusy(true);
           try {
             const r = await scanDeviceRoot({ mode: access.full ? 'full' : 'auto' });
@@ -58,11 +59,10 @@ export function DevicePreviewCard({ onOpen }: { onOpen: (params?: any) => void }
           } finally {
             if (alive) setBusy(false);
           }
-          return;
         }
         // গ্যালারির অনুমতি আগেই দেওয়া থাকলে ব্যাকআপ স্ক্রিনেই মিডিয়া দেখাই
-        if (getCachedMediaFiles().length === 0 && (await mediaPermissionGranted())) {
-          autoTried.current = true;
+        if (alive && !mediaTried.current && getCachedMediaFiles().length === 0 && (await mediaPermissionGranted())) {
+          mediaTried.current = true;
           setBusy(true);
           try {
             await scanMediaLibrary();
