@@ -40,6 +40,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
   const [safRoot, setSafRoot] = useState<{ uri: string; name: string } | null>(null);
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<Category | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'done' | 'pending'>('all');
   const [folder, setFolder] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -141,8 +142,27 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     else toast('সেটিংসে "Allow access to manage all files" চালু করে ফিরে আসুন', 'info');
   };
 
-  const mediaQueued = useMemo(() => new Set(state.queue.filter((q) => q.direction === 'backup').map((q) => q.sourceId)), [state.queue]);
-  const mediaCloud = useMemo(() => new Set(state.cloud.map((f) => f.sourceId)), [state.cloud]);
+  const mediaQueued = useMemo(() => new Set(state.queue.filter((q) => q.direction === 'backup' && q.status !== 'error').map((q) => q.sourceId)), [state.queue]);
+  const mediaFailed = useMemo(() => new Set(state.queue.filter((q) => q.direction === 'backup' && q.status === 'error').map((q) => q.sourceId)), [state.queue]);
+
+  // কোনটা সত্যিই ব্যাকআপ হয়েছে — ক্লাউডে deleted হিসেবে চিহ্নিত ফাইল বাদ।
+  // পুরোনো ব্যাকআপ (ভিন্ন id, যেমন MediaStore/picker) ধরার জন্য name+size fingerprint।
+  const backupDone = useMemo(() => {
+    const deleted = new Set(state.deletedIds);
+    return new Set(state.cloud.filter((c) => !deleted.has(c.sourceId)).map((c) => c.sourceId));
+  }, [state.cloud, state.deletedIds]);
+
+  const cloudKeys = useMemo(() => {
+    const deleted = new Set(state.deletedIds);
+    const keys = new Set<string>();
+    for (const c of state.cloud) if (!deleted.has(c.sourceId)) keys.add(`${c.name}|${c.size}`);
+    return keys;
+  }, [state.cloud, state.deletedIds]);
+
+  const isBackedUp = useCallback(
+    (f: SourceFile) => backupDone.has(f.id) || cloudKeys.has(`${f.name}|${f.size}`),
+    [backupDone, cloudKeys],
+  );
 
   // গ্যালারি = পুরো স্টোরেজ স্ক্যানের ছবি/ভিডিও/অডিও/ডকুমেন্ট (MediaStore নয়)।
   // MediaStore শুধু বাড়তি সোর্স — স্ক্যানে না-পড়া মিডিয়া থাকলে যোগ হয় (ডুপ্লিকেট বাদ)।
@@ -173,9 +193,12 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       else if (folder === '(গ্যালারি ইনডেক্স)') list = list.filter((f) => !f.path || f.path.startsWith('content://') || f.path.startsWith('file://'));
       else list = list.filter((f) => f.path === folder || (f.path || '').startsWith(folder + '/'));
     }
+    if (tab === 'gallery' && statusFilter !== 'all') {
+      list = list.filter((f) => (statusFilter === 'done' ? isBackedUp(f) : !isBackedUp(f)));
+    }
     if (q) list = list.filter((f) => f.name.toLowerCase().includes(q) || (f.path || '').toLowerCase().includes(q));
     return list;
-  }, [baseFiles, cat, folder, query]);
+  }, [baseFiles, cat, folder, query, tab, statusFilter, isBackedUp]);
 
   const folders = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -185,11 +208,12 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
 
   // গ্যালারির ফোল্ডার সারসংক্ষেপ — শুধু মিডিয়া/ডকুমেন্ট আছে এমন ফোল্ডার
   const galleryFolders = useMemo(() => {
-    const map = new Map<string, { count: number; size: number; hidden: number }>();
+    const map = new Map<string, { count: number; size: number; hidden: number; done: number }>();
     const add = (key: string, f: SourceFile) => {
-      const agg = map.get(key) || { count: 0, size: 0, hidden: 0 };
+      const agg = map.get(key) || { count: 0, size: 0, hidden: 0, done: 0 };
       agg.count += 1;
       agg.size += f.size;
+      if (isBackedUp(f)) agg.done += 1;
       const hidden = (f.name || '').startsWith('.') || (f.path || '').split('/').some((s) => s.startsWith('.'));
       if (hidden) agg.hidden += 1;
       map.set(key, agg);
@@ -213,7 +237,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     const list = [...map.entries()].map(([name, v]) => ({ name, path: name, ...v }));
     const out = q ? list.filter((f) => f.name.toLowerCase().includes(q)) : list;
     return out.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [galleryFiles, query]);
+  }, [galleryFiles, query, isBackedUp]);
 
   const counts = useMemo(() => {
     const byCat = {} as Record<Category | 'all', number>;
@@ -224,7 +248,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
   }, [baseFiles]);
 
   const register = async (list: SourceFile[]) => {
-    const fresh = list.filter((f) => !mediaQueued.has(f.id) && !mediaCloud.has(f.id));
+    const fresh = list.filter((f) => !mediaQueued.has(f.id) && !isBackedUp(f));
     if (!fresh.length) {
       toast('সব ফাইল ইতিমধ্যে কিউতে বা ক্লাউডে আছে');
       return;
@@ -264,12 +288,14 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
   const gallerySummary = useMemo(() => {
     let total = 0;
     let hidden = 0;
+    let done = 0;
     for (const f of galleryFiles) {
       total += f.size;
+      if (isBackedUp(f)) done += 1;
       if ((f.name || '').startsWith('.') || (f.path || '').split('/').some((s) => s.startsWith('.'))) hidden += 1;
     }
-    return { total, hidden, files: galleryFiles.length, folders: galleryFolders.length };
-  }, [galleryFiles, galleryFolders]);
+    return { total, hidden, files: galleryFiles.length, folders: galleryFolders.length, done, pending: galleryFiles.length - done };
+  }, [galleryFiles, galleryFolders, isBackedUp]);
 
   const summary = tab === 'gallery'
     ? gallerySummary
@@ -350,6 +376,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
                 setTab(t.k);
                 setQuery('');
                 setCat('all');
+                setStatusFilter('all');
                 setFolder(null);
                 // গ্যালারি ট্যাব = পুরো স্টোরেজের মিডিয়া; অ্যাক্সেস থাকলে পূর্ণ স্ক্যান
                 if (t.k === 'gallery') {
@@ -374,15 +401,23 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       {/* সারসংক্ষেপ */}
       {summary && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          {[
-            { l: tab === 'gallery' ? 'মিডিয়া/ডকুমেন্ট' : 'ফাইল', v: String(summary.files) },
-            { l: 'ফোল্ডার', v: String(summary.folders) },
-            { l: 'হাইড ফাইল', v: String(summary.hidden) },
-            { l: 'সাইজ', v: formatBytes(summary.total) },
-          ].map((s) => (
+          {(tab === 'gallery'
+            ? [
+                { l: 'মোট মিডিয়া/ডকুমেন্ট', v: String(summary.files), color: c.text },
+                { l: 'ব্যাকআপ হয়েছে', v: String(gallerySummary.done), color: c.success },
+                { l: 'বাকি আছে', v: String(gallerySummary.pending), color: c.warning },
+                { l: 'সাইজ', v: formatBytes(summary.total), color: c.text },
+              ]
+            : [
+                { l: 'ফাইল', v: String(summary.files), color: c.text },
+                { l: 'ফোল্ডার', v: String(summary.folders), color: c.text },
+                { l: 'হাইড ফাইল', v: String(summary.hidden), color: c.text },
+                { l: 'সাইজ', v: formatBytes(summary.total), color: c.text },
+              ]
+          ).map((s) => (
             <View key={s.l} style={{ flexGrow: 1, minWidth: '22%', backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 12, padding: 10 }}>
               <Text style={{ color: c.sub, fontSize: 10.5, fontWeight: '700' }}>{s.l}</Text>
-              <Text style={{ color: c.text, fontSize: 14, fontWeight: '800', marginTop: 2 }}>{s.v}</Text>
+              <Text style={{ color: s.color, fontSize: 14, fontWeight: '800', marginTop: 2 }}>{s.v}</Text>
             </View>
           ))}
         </View>
@@ -402,7 +437,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
             />
           </View>
           <Text style={{ color: c.sub, fontSize: 10.5, marginTop: 6, lineHeight: 15 }}>
-            পুরো স্টোরেজের প্রতি ফোল্ডার ও সাব-ফোল্ডার থেকে মিডিয়া পড়া হয় — Downloads, WhatsApp, Telegram, হাইড ফোল্ডার সহ। MediaStore-এ না থাকা ফাইলও দেখা যাবে।
+            পুরো স্টোরেজের প্রতি ফোল্ডার ও সাব-ফোল্ডার থেকে মিডিয়া পড়া হয় — Downloads, WhatsApp, Telegram, হাইড ফোল্ডার সহ। MediaStore-এ না থাকা ফাইলও দেখা যাবে। প্রতিটি ফাইলে লেখা থাকে "ব্যাকআপ হয়েছে" নাকি "ব্যাকআপ হয়নি"; নিচের ফিল্টার দিয়ে শুধু বাকিগুলো দেখে একসাথে ব্যাকআপে দিতে পারবেন।
             {!fullAccess && !safRoot ? ' এখন MediaStore ইনডেক্স দেখানো হচ্ছে; সব ফোল্ডার দেখতে উপরে "সব ফাইল অ্যাক্সেস" দিন।' : ''}
           </Text>
         </Card>
@@ -440,6 +475,33 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
           );
         })}
       </View>
+
+      {/* ব্যাকআপ অবস্থা ফিল্টার (গ্যালারি) */}
+      {tab === 'gallery' && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          {[
+            { k: 'all' as const, label: `সব ${galleryFiles.length}`, color: c.accent },
+            { k: 'done' as const, label: `ব্যাকআপ হয়েছে ${gallerySummary.done}`, color: c.success },
+            { k: 'pending' as const, label: `বাকি আছে ${gallerySummary.pending}`, color: c.warning },
+          ].map((s) => {
+            const active = statusFilter === s.k;
+            return (
+              <Pressable
+                key={s.k}
+                onPress={() => setStatusFilter(active && s.k !== 'all' ? 'all' : s.k)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: active ? s.color : c.card, borderWidth: 1, borderColor: active ? s.color : c.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}
+              >
+                <Ionicons
+                  name={s.k === 'done' ? 'checkmark-circle' : s.k === 'pending' ? 'cloud-upload-outline' : 'albums'}
+                  size={12}
+                  color={active ? '#fff' : s.color}
+                />
+                <Text style={{ color: active ? '#fff' : c.sub, fontSize: 11.5, fontWeight: '700' }}>{s.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
 
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
         <View style={{ flexDirection: 'row', backgroundColor: c.card2, borderRadius: 11, padding: 3 }}>
@@ -495,8 +557,9 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
   const renderFile = ({ item }: { item: SourceFile }) => {
     const meta = CATEGORIES[item.category];
     const isSelected = selected.has(item.id);
-    const done = mediaCloud.has(item.id);
+    const done = isBackedUp(item);
     const queued = mediaQueued.has(item.id);
+    const failed = mediaFailed.has(item.id);
     const hidden = (item.name || '').startsWith('.') || (item.path || '').split('/').some((s) => s.startsWith('.'));
     return (
       <Pressable
@@ -513,9 +576,21 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
           </View>
           <Text style={{ color: c.sub, fontSize: 10, marginTop: 1, fontFamily: 'monospace' }} numberOfLines={1}>{item.path || meta.label}</Text>
           <Text style={{ color: c.sub, fontSize: 10, marginTop: 1 }}>{meta.label} • {formatBytes(item.size)}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+            <Ionicons
+              name={done ? 'checkmark-circle' : failed ? 'alert-circle' : queued ? 'time-outline' : 'ellipse-outline'}
+              size={11}
+              color={done ? c.success : failed ? c.danger : queued ? c.accent : c.warning}
+            />
+            <Text style={{ color: done ? c.success : failed ? c.danger : queued ? c.accent : c.warning, fontSize: 10, fontWeight: '700' }}>
+              {done ? 'ব্যাকআপ হয়েছে' : failed ? 'ব্যাকআপ ব্যর্থ — আবার চেষ্টা হবে' : queued ? 'ব্যাকআপ কিউতে আছে' : 'ব্যাকআপ হয়নি'}
+            </Text>
+          </View>
         </View>
         {done ? (
           <Ionicons name="checkmark-done-circle" size={20} color={c.success} />
+        ) : failed ? (
+          <Chip label="ব্যর্থ" color={c.danger} />
         ) : queued ? (
           <Chip label="কিউতে" color={c.accent} />
         ) : (
@@ -525,7 +600,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     );
   };
 
-  const renderFolder = ({ item }: { item: DeviceScanResult['folders'][number] }) => (
+  const renderFolder = ({ item }: { item: DeviceScanResult['folders'][number] & { done?: number } }) => (
     <Pressable
       onPress={() => {
         setFolder(item.name === '(root)' ? '' : item.name);
@@ -539,6 +614,11 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
       <View style={{ flex: 1 }}>
         <Text style={{ color: c.text, fontSize: 12.5, fontWeight: '600' }} numberOfLines={1}>{item.name === '(root)' ? 'রুট ফাইল' : item.name}</Text>
         <Text style={{ color: c.sub, fontSize: 10.5, marginTop: 2 }}>{item.count}টি ফাইল • {formatBytes(item.size)}{item.hidden ? ` • ${item.hidden}টি হাইড` : ''}</Text>
+        {tab === 'gallery' && (
+          <Text style={{ color: (item.done ?? 0) === item.count ? c.success : c.warning, fontSize: 10, marginTop: 1, fontWeight: '700' }}>
+            {item.done ?? 0}টি ব্যাকআপ হয়েছে • {item.count - (item.done ?? 0)}টি বাকি
+          </Text>
+        )}
       </View>
       <Ionicons name="chevron-forward" size={16} color={c.sub} />
     </Pressable>
@@ -548,7 +628,7 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
     <Screen>
       <AppHeader
         title="ডিভাইস ফাইল"
-        subtitle={tab === 'gallery' ? `${galleryFolders.length}টি ফোল্ডার • ${galleryFiles.length}টি মিডিয়া/ডকুমেন্ট` : result ? `${result.rootName} • ${result.files.length}টি ফাইল • ${result.hiddenCount}টি হাইড` : 'সব ফোল্ডার, হাইড ফাইল ও সব ধরনের ফাইল'}
+        subtitle={tab === 'gallery' ? `${galleryFiles.length}টি মিডিয়া/ডকুমেন্ট • ${gallerySummary.done}টি ব্যাকআপ হয়েছে • ${gallerySummary.pending}টি বাকি` : result ? `${result.rootName} • ${result.files.length}টি ফাইল • ${result.hiddenCount}টি হাইড` : 'সব ফোল্ডার, হাইড ফাইল ও সব ধরনের ফাইল'}
         onBack={() => navigation.goBack()}
         right={<IconBtn name="refresh" onPress={() => void (tab === 'gallery' && !(fullAccess || safRoot) ? runGallery() : runScan(fullAccess ? 'full' : 'auto'))} />}
       />
@@ -562,12 +642,18 @@ export default function DeviceFilesScreen({ navigation, route }: any) {
             <Card>
               <EmptyState
                 icon={tab === 'gallery' ? 'images-outline' : 'phone-portrait-outline'}
-                title={tab === 'gallery' ? 'কোনো মিডিয়া পাওয়া যায়নি' : 'কোনো ফাইল নেই'}
+                title={tab === 'gallery' ? (statusFilter === 'all' ? 'কোনো মিডিয়া পাওয়া যায়নি' : 'এই তালিকায় কিছু নেই') : 'কোনো ফাইল নেই'}
                 sub={
                   tab === 'gallery'
-                    ? fullAccess || safRoot
-                      ? 'উপরের "স্ক্যান" চেপে পুরো স্টোরেজের ছবি, ভিডিও, অডিও ও ডকুমেন্ট খুঁজুন'
-                      : 'সব ফোল্ডারের মিডিয়া দেখতে "সব ফাইল অ্যাক্সেস" দিন বা স্ক্যান করুন'
+                    ? statusFilter === 'done'
+                      ? 'এই ফিল্টারে ব্যাকআপ করা কোনো ফাইল নেই — "সব" বা "বাকি আছে" দেখুন'
+                      : statusFilter === 'pending'
+                        ? galleryFiles.length
+                          ? 'দারুণ — সব মিডিয়া ব্যাকআপ হয়ে গেছে'
+                          : 'ফোনের সব ছবি, ভিডিও ও ডকুমেন্ট দেখতে উপরে "স্ক্যান" চাপুন'
+                        : fullAccess || safRoot
+                          ? 'উপরের "স্ক্যান" চেপে পুরো স্টোরেজের ছবি, ভিডিও, অডিও ও ডকুমেন্ট খুঁজুন'
+                          : 'সব ফোল্ডারের মিডিয়া দেখতে "সব ফাইল অ্যাক্সেস" দিন বা স্ক্যান করুন'
                     : deviceScanSupported()
                       ? 'উপরের "সব ফাইল অ্যাক্সেস" দিন বা ফোল্ডার বাছাই করে স্ক্যান করুন'
                       : 'Android APK-তে পুরো ফোন স্ক্যান করা যাবে'

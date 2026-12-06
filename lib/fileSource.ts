@@ -26,12 +26,12 @@ export function getHandle(id: string): FileHandle | undefined {
 }
 
 const EXT_MAP: [RegExp, Category][] = [
-  [/\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|svg)$/i, 'photos'],
-  [/\.(mp4|mkv|mov|avi|webm|3gp|m4v|ts)$/i, 'videos'],
-  [/\.(mp3|m4a|aac|wav|ogg|opus|flac|amr)$/i, 'audio'],
+  [/\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|svg|dng|raw|tiff?|jfif)$/i, 'photos'],
+  [/\.(mp4|mkv|mov|avi|webm|3gp|3g2|m4v|ts|mts|m2ts|flv|wmv|mpg|mpeg|ogv)$/i, 'videos'],
+  [/\.(mp3|m4a|aac|wav|ogg|opus|flac|amr|wma|aiff?|mid|midi)$/i, 'audio'],
   [/\.(apk|aab|xapk|apks|ipa)$/i, 'apps'],
   [/\.(vcf|vcard)$/i, 'contacts'],
-  [/\.(pdf|docx?|xlsx?|pptx?|txt|md|epub|mobi|csv|rtf|odt|zip|7z|rar|tar|gz)$/i, 'documents'],
+  [/\.(pdf|docx?|xlsx?|pptx?|txt|md|epub|mobi|csv|rtf|odt|ods|odp|zip|7z|rar|tar|gz)$/i, 'documents'],
 ];
 
 export function categoryFromName(name: string, mime?: string): Category {
